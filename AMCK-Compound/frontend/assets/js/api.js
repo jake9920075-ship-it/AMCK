@@ -1,0 +1,231 @@
+(function (global) {
+  const BASE = ((global.AppConfig && global.AppConfig.API_BASE_URL) || '../backend/api').replace(/\/$/, '');
+
+  async function request(method, endpoint, body, query) {
+    const url = BASE + '/' + endpoint + '.php' + (query ? '?' + new URLSearchParams(query).toString() : '');
+    const options = {
+      method: method,
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    };
+    if (body !== undefined) {
+      options.headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(body);
+    }
+
+    let response;
+    try {
+      response = await global.fetch(url, options);
+    } catch (error) {
+      throw new Error('Cannot reach the server. Start Apache and MySQL in XAMPP, then try again.');
+    }
+
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = null;
+    }
+
+    if (!response.ok) {
+      const failure = new Error((data && data.error) || 'Request failed (' + response.status + ').');
+      failure.status = response.status;
+      throw failure;
+    }
+    return data || {};
+  }
+
+  function pad(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function toISO(date) {
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+  }
+
+  function todayISO() {
+    return toISO(new Date());
+  }
+
+  function parseISO(iso) {
+    const parts = String(iso).slice(0, 10).split('-').map(Number);
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+
+  function nextDueAfter(unit) {
+    const current = parseISO(unit.dueDate);
+    const target = new Date(current.getFullYear(), current.getMonth() + 1, 1);
+    const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    target.setDate(Math.min(Number(unit.dueDay), lastDay));
+    return toISO(target);
+  }
+
+  async function login(password) {
+    await request('POST', 'auth', { password: password }, { action: 'login' });
+    return true;
+  }
+
+  async function logout() {
+    await request('POST', 'auth', {}, { action: 'logout' });
+  }
+
+  async function checkAuth() {
+    const data = await request('GET', 'auth', undefined, { action: 'status' });
+    return Boolean(data.authenticated);
+  }
+
+  async function getUnits() {
+    return (await request('GET', 'units')).units;
+  }
+
+  async function getUnit(id) {
+    try {
+      return (await request('GET', 'units', undefined, { id: id })).unit;
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async function addUnit(data) {
+    return (await request('POST', 'units', data)).unit;
+  }
+
+  async function updateUnit(id, data) {
+    return request('PUT', 'units', Object.assign({}, data, { id: id, action: 'details' }));
+  }
+
+  async function setOccupancy(id, occupancy) {
+    return request('PUT', 'units', { id: id, action: 'occupancy', occupancy: occupancy });
+  }
+
+  async function updateRent(id, data) {
+    return request('PUT', 'units', Object.assign({}, data, { id: id, action: 'rent' }));
+  }
+
+  async function deleteUnits(ids) {
+    return request('DELETE', 'units', { ids: ids });
+  }
+
+  async function getTenants() {
+    return (await request('GET', 'tenants')).tenants;
+  }
+
+  async function getTenant(id) {
+    try {
+      return (await request('GET', 'tenants', undefined, { id: id })).tenant;
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async function addTenant(data) {
+    return (await request('POST', 'tenants', data)).tenant;
+  }
+
+  async function updateTenant(id, data) {
+    return (await request('PUT', 'tenants', Object.assign({}, data, { id: id }))).tenant;
+  }
+
+  async function deleteTenant(id) {
+    return request('DELETE', 'tenants', { id: id });
+  }
+
+  async function markPaid(unitId) {
+    return request('POST', 'payments', { unitId: unitId });
+  }
+
+  async function getPayments(unitId) {
+    return (await request('GET', 'payments', undefined, unitId ? { unitId: unitId } : undefined)).payments;
+  }
+
+  async function getStats() {
+    return (await request('GET', 'dashboard')).stats;
+  }
+
+  async function buildProfile(unitId) {
+    const results = await Promise.all([getUnit(unitId), getPayments(unitId)]);
+    const unit = results[0];
+    if (!unit) throw new Error('Unit not found.');
+    return {
+      generatedOn: todayISO(),
+      unit: {
+        number: unit.number,
+        floors: unit.floors,
+        bedrooms: unit.bedrooms,
+        bathrooms: unit.bathrooms,
+        notes: unit.notes,
+        rent: unit.rent,
+        dueDay: unit.dueDay,
+        dueDate: unit.dueDate,
+        paymentStatus: unit.paymentStatus,
+        balance: unit.balance
+      },
+      tenants: unit.tenants.map(function (t) {
+        return { name: t.name, mobile: t.mobile, email: t.email };
+      }),
+      payments: results[1].map(function (p) {
+        return { paidOn: p.paidOn, dueDate: p.dueDate, amount: p.amount };
+      })
+    };
+  }
+
+  function encodeProfile(profile) {
+    const bytes = new TextEncoder().encode(JSON.stringify(profile));
+    let binary = '';
+    bytes.forEach(function (b) { binary += String.fromCharCode(b); });
+    return global.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function decodeProfile(text) {
+    const base64 = text.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = global.atob(base64 + '==='.slice((base64.length + 3) % 4));
+    const bytes = Uint8Array.from(binary, function (c) { return c.charCodeAt(0); });
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  async function generateProfileLink(unitId) {
+    const profile = await buildProfile(unitId);
+    const url = new URL('tenant-profile.html', global.location.href);
+    url.searchParams.set('d', encodeProfile(profile));
+    return url.href;
+  }
+
+  function readProfileFromUrl(search) {
+    const data = new URLSearchParams(search).get('d');
+    if (!data) return null;
+    try {
+      const profile = decodeProfile(data);
+      return profile && profile.unit ? profile : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  global.Api = {
+    parseISO: parseISO,
+    todayISO: todayISO,
+    nextDueAfter: nextDueAfter,
+    login: login,
+    logout: logout,
+    checkAuth: checkAuth,
+    getUnits: getUnits,
+    getUnit: getUnit,
+    addUnit: addUnit,
+    updateUnit: updateUnit,
+    setOccupancy: setOccupancy,
+    updateRent: updateRent,
+    deleteUnits: deleteUnits,
+    getTenants: getTenants,
+    getTenant: getTenant,
+    addTenant: addTenant,
+    updateTenant: updateTenant,
+    deleteTenant: deleteTenant,
+    markPaid: markPaid,
+    getPayments: getPayments,
+    getStats: getStats,
+    generateProfileLink: generateProfileLink,
+    readProfileFromUrl: readProfileFromUrl
+  };
+})(globalThis);
