@@ -1,37 +1,54 @@
+
 (function (global) {
-  const BASE = ((global.AppConfig && global.AppConfig.API_BASE_URL) || '../backend/api').replace(/\/$/, '');
+  const BASE = (
+    (global.AppConfig && global.AppConfig.API_BASE_URL) ||
+    'https://amck-2.onrender.com/api'
+  ).replace(/\/$/, '');
 
   async function request(method, endpoint, body, query) {
-    const url = BASE + '/' + endpoint + '.php' + (query ? '?' + new URLSearchParams(query).toString() : '');
+    const url = BASE + '/' + endpoint + '.php' +
+      (query ? '?' + new URLSearchParams(query).toString() : '');
+
     const options = {
       method: method,
       credentials: 'include',
       headers: { Accept: 'application/json' }
     };
+
     if (body !== undefined) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
 
     let response;
+
     try {
       response = await global.fetch(url, options);
     } catch (error) {
-      throw new Error('Cannot reach the server. Start Apache and MySQL in XAMPP, then try again.');
+      console.error('API connection error:', error);
+      throw new Error(
+        'Cannot connect to the AMCK server. Please check your Render backend, API URL, and CORS settings.'
+      );
     }
 
-    let data = null;
+    let data;
+
     try {
       data = await response.json();
     } catch (error) {
-      data = null;
+      throw new Error(
+        'The server returned an invalid response. Check the Render logs.'
+      );
     }
 
     if (!response.ok) {
-      const failure = new Error((data && data.error) || 'Request failed (' + response.status + ').');
+      const failure = new Error(
+        data.error || data.message || 'Request failed (' + response.status + ').'
+      );
       failure.status = response.status;
       throw failure;
     }
+
     return data || {};
   }
 
@@ -40,7 +57,9 @@
   }
 
   function toISO(date) {
-    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+    return date.getFullYear() + '-' +
+      pad(date.getMonth() + 1) + '-' +
+      pad(date.getDate());
   }
 
   function todayISO() {
@@ -54,14 +73,28 @@
 
   function nextDueAfter(unit) {
     const current = parseISO(unit.dueDate);
-    const target = new Date(current.getFullYear(), current.getMonth() + 1, 1);
-    const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    const target = new Date(
+      current.getFullYear(),
+      current.getMonth() + 1,
+      1
+    );
+    const lastDay = new Date(
+      target.getFullYear(),
+      target.getMonth() + 1,
+      0
+    ).getDate();
+
     target.setDate(Math.min(Number(unit.dueDay), lastDay));
     return toISO(target);
   }
 
   async function login(password) {
-    await request('POST', 'auth', { password: password }, { action: 'login' });
+    await request(
+      'POST',
+      'auth',
+      { password: password },
+      { action: 'login' }
+    );
     return true;
   }
 
@@ -70,7 +103,12 @@
   }
 
   async function checkAuth() {
-    const data = await request('GET', 'auth', undefined, { action: 'status' });
+    const data = await request(
+      'GET',
+      'auth',
+      undefined,
+      { action: 'status' }
+    );
     return Boolean(data.authenticated);
   }
 
@@ -80,7 +118,12 @@
 
   async function getUnit(id) {
     try {
-      return (await request('GET', 'units', undefined, { id: id })).unit;
+      return (await request(
+        'GET',
+        'units',
+        undefined,
+        { id: id }
+      )).unit;
     } catch (error) {
       if (error.status === 404) return null;
       throw error;
@@ -92,15 +135,33 @@
   }
 
   async function updateUnit(id, data) {
-    return request('PUT', 'units', Object.assign({}, data, { id: id, action: 'details' }));
+    return request(
+      'PUT',
+      'units',
+      Object.assign({}, data, {
+        id: id,
+        action: 'details'
+      })
+    );
   }
 
   async function setOccupancy(id, occupancy) {
-    return request('PUT', 'units', { id: id, action: 'occupancy', occupancy: occupancy });
+    return request('PUT', 'units', {
+      id: id,
+      action: 'occupancy',
+      occupancy: occupancy
+    });
   }
 
   async function updateRent(id, data) {
-    return request('PUT', 'units', Object.assign({}, data, { id: id, action: 'rent' }));
+    return request(
+      'PUT',
+      'units',
+      Object.assign({}, data, {
+        id: id,
+        action: 'rent'
+      })
+    );
   }
 
   async function deleteUnits(ids) {
@@ -113,7 +174,12 @@
 
   async function getTenant(id) {
     try {
-      return (await request('GET', 'tenants', undefined, { id: id })).tenant;
+      return (await request(
+        'GET',
+        'tenants',
+        undefined,
+        { id: id }
+      )).tenant;
     } catch (error) {
       if (error.status === 404) return null;
       throw error;
@@ -125,7 +191,11 @@
   }
 
   async function updateTenant(id, data) {
-    return (await request('PUT', 'tenants', Object.assign({}, data, { id: id }))).tenant;
+    return (await request(
+      'PUT',
+      'tenants',
+      Object.assign({}, data, { id: id })
+    )).tenant;
   }
 
   async function deleteTenant(id) {
@@ -137,7 +207,12 @@
   }
 
   async function getPayments(unitId) {
-    return (await request('GET', 'payments', undefined, unitId ? { unitId: unitId } : undefined)).payments;
+    return (await request(
+      'GET',
+      'payments',
+      undefined,
+      unitId ? { unitId: unitId } : undefined
+    )).payments;
   }
 
   async function getStats() {
@@ -145,9 +220,15 @@
   }
 
   async function buildProfile(unitId) {
-    const results = await Promise.all([getUnit(unitId), getPayments(unitId)]);
+    const results = await Promise.all([
+      getUnit(unitId),
+      getPayments(unitId)
+    ]);
+
     const unit = results[0];
+
     if (!unit) throw new Error('Unit not found.');
+
     return {
       generatedOn: todayISO(),
       unit: {
@@ -163,10 +244,18 @@
         balance: unit.balance
       },
       tenants: unit.tenants.map(function (t) {
-        return { name: t.name, mobile: t.mobile, email: t.email };
+        return {
+          name: t.name,
+          mobile: t.mobile,
+          email: t.email
+        };
       }),
       payments: results[1].map(function (p) {
-        return { paidOn: p.paidOn, dueDate: p.dueDate, amount: p.amount };
+        return {
+          paidOn: p.paidOn,
+          dueDate: p.dueDate,
+          amount: p.amount
+        };
       })
     };
   }
@@ -174,27 +263,43 @@
   function encodeProfile(profile) {
     const bytes = new TextEncoder().encode(JSON.stringify(profile));
     let binary = '';
-    bytes.forEach(function (b) { binary += String.fromCharCode(b); });
-    return global.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+    bytes.forEach(function (b) {
+      binary += String.fromCharCode(b);
+    });
+
+    return global.btoa(binary)
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
   }
 
   function decodeProfile(text) {
     const base64 = text.replace(/-/g, '+').replace(/_/g, '/');
-    const binary = global.atob(base64 + '==='.slice((base64.length + 3) % 4));
-    const bytes = Uint8Array.from(binary, function (c) { return c.charCodeAt(0); });
+    const binary = global.atob(
+      base64 + '==='.slice((base64.length + 3) % 4)
+    );
+
+    const bytes = Uint8Array.from(binary, function (c) {
+      return c.charCodeAt(0);
+    });
+
     return JSON.parse(new TextDecoder().decode(bytes));
   }
 
   async function generateProfileLink(unitId) {
     const profile = await buildProfile(unitId);
     const url = new URL('tenant-profile.html', global.location.href);
+
     url.searchParams.set('d', encodeProfile(profile));
     return url.href;
   }
 
   function readProfileFromUrl(search) {
     const data = new URLSearchParams(search).get('d');
+
     if (!data) return null;
+
     try {
       const profile = decodeProfile(data);
       return profile && profile.unit ? profile : null;
@@ -204,28 +309,28 @@
   }
 
   global.Api = {
-    parseISO: parseISO,
-    todayISO: todayISO,
-    nextDueAfter: nextDueAfter,
-    login: login,
-    logout: logout,
-    checkAuth: checkAuth,
-    getUnits: getUnits,
-    getUnit: getUnit,
-    addUnit: addUnit,
-    updateUnit: updateUnit,
-    setOccupancy: setOccupancy,
-    updateRent: updateRent,
-    deleteUnits: deleteUnits,
-    getTenants: getTenants,
-    getTenant: getTenant,
-    addTenant: addTenant,
-    updateTenant: updateTenant,
-    deleteTenant: deleteTenant,
-    markPaid: markPaid,
-    getPayments: getPayments,
-    getStats: getStats,
-    generateProfileLink: generateProfileLink,
-    readProfileFromUrl: readProfileFromUrl
+    parseISO,
+    todayISO,
+    nextDueAfter,
+    login,
+    logout,
+    checkAuth,
+    getUnits,
+    getUnit,
+    addUnit,
+    updateUnit,
+    setOccupancy,
+    updateRent,
+    deleteUnits,
+    getTenants,
+    getTenant,
+    addTenant,
+    updateTenant,
+    deleteTenant,
+    markPaid,
+    getPayments,
+    getStats,
+    generateProfileLink,
+    readProfileFromUrl
   };
 })(globalThis);

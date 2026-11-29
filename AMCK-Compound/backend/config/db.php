@@ -1,13 +1,41 @@
 <?php
 declare(strict_types=1);
 
-// Frontend URL from Render environment variables
-$allowedOrigin = 'https://amck-frontend.vercel.app';
+// SESSION CONFIGURATION
+if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => true,
+        'httponly' => true,
+        'samesite' => 'None'
+    ]);
 
+    session_start();
+}
+
+// CORS CONFIGURATION
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 
-if ($origin !== '' && $origin === $allowedOrigin) {
-    header("Access-Control-Allow-Origin: $origin");
+$allowedOrigins = [
+    'http://localhost',
+    'http://127.0.0.1',
+    'http://localhost:80',
+    'http://127.0.0.1:80',
+    'http://localhost:3000',
+    'http://localhost:5500',
+    'http://127.0.0.1:5500',
+    'https://amck-frontend.vercel.app'
+];
+
+if ($origin !== '') {
+    if (!in_array($origin, $allowedOrigins, true)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Origin not allowed.']);
+        exit;
+    }
+
+    header("Access-Control-Allow-Origin: {$origin}");
     header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
 }
@@ -21,21 +49,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
     exit;
 }
 
-// Cross-origin secure session configuration
-if (session_status() === PHP_SESSION_NONE) {
-    session_set_cookie_params([
-        'lifetime' => 0,
-        'path' => '/',
-        'domain' => '',
-        'secure' => true,
-        'httponly' => true,
-        'samesite' => 'None'
-    ]);
-
-    session_start();
-}
-
-// Database environment variables
+// DATABASE CONFIGURATION
 $dbHost = getenv('AMCK_DB_HOST') ?: '127.0.0.1';
 $dbPort = getenv('AMCK_DB_PORT') ?: '3306';
 $dbName = getenv('AMCK_DB_NAME') ?: 'amck_compound';
@@ -46,13 +60,14 @@ $dsn = "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4";
 
 try {
     $pdo = new PDO($dsn, $dbUser, $dbPass, [
-    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    PDO::ATTR_EMULATE_PREPARES => false,
-    PDO::MYSQL_ATTR_SSL_CA => true
-]);
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+        PDO::MYSQL_ATTR_SSL_CA => true
+    ]);
+
 } catch (PDOException $e) {
-    error_log($e->getMessage());
+    error_log('AMCK database connection failed: ' . $e->getMessage());
 
     http_response_code(500);
     echo json_encode([
@@ -61,6 +76,7 @@ try {
     exit;
 }
 
+// JSON INPUT
 function readJsonInput(): array {
     $raw = file_get_contents('php://input');
 
@@ -79,6 +95,7 @@ function readJsonInput(): array {
     return $decoded;
 }
 
+// AUTHENTICATION
 function requireAuth(): void {
     if (empty($_SESSION['amck_authenticated'])) {
         http_response_code(401);
