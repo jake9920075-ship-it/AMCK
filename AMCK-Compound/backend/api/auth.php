@@ -1,3 +1,4 @@
+
 <?php
 declare(strict_types=1);
 
@@ -16,24 +17,28 @@ if ($method === 'GET' && ($action === 'status' || $action === '')) {
 
 if ($method === 'POST' && ($action === 'login' || $action === '')) {
     $data = readJsonInput();
+
     $password = (string)($data['password'] ?? '');
     $adminPass = getenv('AMCK_ADMIN_PASSWORD');
 
-if (!$adminPass) {
-    http_response_code(500);
-    echo json_encode([
-        'error' => 'Admin password is not configured.'
-    ]);
-    exit;
-}
+    if (!$adminPass) {
+        http_response_code(500);
+        echo json_encode([
+            'error' => 'Admin password is not configured.'
+        ]);
+        exit;
+    }
 
     if ($password === '' || !hash_equals($adminPass, $password)) {
         http_response_code(401);
-        echo json_encode(['error' => 'Incorrect password.']);
+        echo json_encode([
+            'error' => 'Incorrect admin password.'
+        ]);
         exit;
     }
 
     session_regenerate_id(true);
+
     $_SESSION['amck_authenticated'] = true;
     $_SESSION['amck_user'] = 'Admin';
 
@@ -46,22 +51,28 @@ if (!$adminPass) {
 
 if ($method === 'POST' && $action === 'logout') {
     $_SESSION = [];
+
     if (ini_get('session.use_cookies')) {
         $params = session_get_cookie_params();
+
         setcookie(
-           session_name(),
-           '',
-           time() - 42000,
-           $params['path'],
-           $params['domain'],
-           $params['secure'],
-           $params['httponly']
+            session_name(),
+            '',
+            time() - 42000,
+            $params['path'],
+            $params['domain'],
+            $params['secure'],
+            $params['httponly']
         );
     }
+
     session_destroy();
+
     echo json_encode(['authenticated' => false]);
     exit;
 }
 
 http_response_code(405);
-echo json_encode(['error' => 'Method or action not allowed.']);
+echo json_encode([
+    'error' => 'Method or action not allowed.'
+]);
