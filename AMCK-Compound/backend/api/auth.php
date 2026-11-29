@@ -17,7 +17,15 @@ if ($method === 'GET' && ($action === 'status' || $action === '')) {
 if ($method === 'POST' && ($action === 'login' || $action === '')) {
     $data = readJsonInput();
     $password = (string)($data['password'] ?? '');
-    $adminPass = getenv('AMCK_ADMIN_PASSWORD') ?: 'amck123';
+    $adminPass = getenv('AMCK_ADMIN_PASSWORD');
+
+if (!$adminPass) {
+    http_response_code(500);
+    echo json_encode([
+        'error' => 'Admin password is not configured.'
+    ]);
+    exit;
+}
 
     if ($password === '' || !hash_equals($adminPass, $password)) {
         http_response_code(401);
