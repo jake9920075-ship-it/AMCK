@@ -1,9 +1,6 @@
-
 <?php
-declare(strict_types=1);
 
 require_once __DIR__ . '/../config/db.php';
-
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $action = $_GET['action'] ?? '';
 
