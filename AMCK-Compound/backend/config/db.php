@@ -1,6 +1,4 @@
-
 <?php
-declare(strict_types=1);
 
 if (session_status() === PHP_SESSION_NONE) {
     $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -12,7 +10,6 @@ if (session_status() === PHP_SESSION_NONE) {
         'httponly' => true,
         'samesite' => 'None'
     ]);
-
     session_start();
 }
 
