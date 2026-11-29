@@ -32,10 +32,11 @@ if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
     header("Access-Control-Allow-Origin: {$origin}");
     header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
-} else {
+} else if ($origin !== '') {
     http_response_code(403);
     echo json_encode(['error' => 'Origin not allowed.']);
     exit;
+}
 }
 
 header('Content-Type: application/json; charset=utf-8');
