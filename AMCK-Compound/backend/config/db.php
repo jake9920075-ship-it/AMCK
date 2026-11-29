@@ -37,7 +37,6 @@ if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
     echo json_encode(['error' => 'Origin not allowed.']);
     exit;
 }
-}
 
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
