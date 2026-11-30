@@ -379,19 +379,19 @@
         'Overview for ' + new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
       const cards = [
-        ['Total Units', stats.total, false],
-        ['Occupied Units', stats.occupied, false],
-        ['Vacant Units', stats.vacant, false],
-        ['Paid This Month', stats.paid, false],
-        ['Overdue', stats.overdue, stats.overdue > 0],
-        ['Expected Rent', money(stats.expected), false],
-        ['Collected', money(stats.collected), false],
-        ['Remaining / Uncollected', money(stats.remaining), stats.remaining > 0]
+        { label: 'Total Units',     raw: stats.total,    text: stats.total,           tone: 'blue'  },
+        { label: 'Occupied Units',  raw: stats.occupied, text: stats.occupied,        tone: 'cyan'  },
+        { label: 'Vacant Units',    raw: stats.vacant,   text: stats.vacant,          tone: 'cyan'  },
+        { label: 'Paid This Month', raw: stats.paid,     text: stats.paid,            tone: 'green' },
+        { label: 'Overdue',         raw: stats.overdue,  text: stats.overdue,         tone: 'red'   },
+        { label: 'Expected Rent',   raw: stats.expected, text: money(stats.expected),  tone: 'green' },
+        { label: 'Collected',       raw: stats.collected, text: money(stats.collected), tone: 'green' }
       ];
 
       grid.innerHTML = cards.map(function (c) {
-        return '<article class="stat-card' + (c[2] ? ' is-alert' : '') + '"><span class="stat-label">' +
-          esc(c[0]) + '</span><strong class="stat-value">' + esc(c[1]) + '</strong></article>';
+        const tone = Number(c.raw) > 0 ? c.tone : 'gray';
+        return '<article class="stat-card stat-' + tone + '"><span class="stat-label">' +
+          esc(c.label) + '</span><strong class="stat-value">' + esc(c.text) + '</strong></article>';
       }).join('');
 
       const units = allUnits
