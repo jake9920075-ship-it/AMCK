@@ -1,9 +1,7 @@
-
 <?php
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/db.php';
-
 requireAuth();
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
