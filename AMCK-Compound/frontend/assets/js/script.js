@@ -652,10 +652,10 @@
     const [unit, payments, photos, history] = await Promise.all([
       Api.getUnit(unitId),
       Api.getPayments(unitId),
-      Api.getUnitPhotos(unitId),
-      Api.getTenantHistory(unitId)
+      Api.getUnitPhotos(unitId).catch(function () { return []; }),
+      Api.getTenantHistory(unitId).catch(function () { return []; })
     ]);
-    if (!unit) return;
+  if (!unit) return;
     const photoUrls = photos.map(function (p) { return Api.photoUrl(p.token); });
     const photosHtml = photoUrls.length
       ? '<div class="photo-grid">' + photoUrls.map(function (u, i) {
@@ -795,7 +795,7 @@
   async function openUnitForm(unitId, done) {
     const MAX_PHOTOS = 8;
     const editing = unitId ? await Api.getUnit(unitId) : null;
-    const existing = editing ? await Api.getUnitPhotos(unitId) : [];
+    const existing = editing ? await Api.getUnitPhotos(unitId).catch(function () { return []; }) : [];
     const pending = [];
     const removeIds = new Set();
 
