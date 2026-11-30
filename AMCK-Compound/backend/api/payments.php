@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../lib/mailer.php';
+
 requireAuth();
 
 header('Content-Type: application/json; charset=utf-8');
@@ -14,15 +16,31 @@ function paymentRespond(array $data, int $status = 200): void {
     exit;
 }
 
+function getMonthlyDueDate(int $dueDay, DateTimeImmutable $date): string {
+    $dueDay = max(1, min(31, $dueDay));
+    $day = min($dueDay, (int)$date->format('t'));
+
+    return $date->setDate(
+        (int)$date->format('Y'),
+        (int)$date->format('m'),
+        $day
+    )->format('Y-m-d');
+}
+
+function getNextDueDate(int $dueDay, DateTimeImmutable $date): string {
+    $nextMonth = $date->modify('first day of next month');
+    return getMonthlyDueDate($dueDay, $nextMonth);
+}
+
 try {
     if ($method === 'GET') {
-        $unitId = isset($_GET['unitId']) ? (int)$_GET['unitId'] : 0;
+        $unitId = (int)($_GET['unitId'] ?? 0);
 
         $sql = "
             SELECT
                 p.payment_id AS id,
-                u.unit_id AS unit_id,
-                u.unit_number AS unit_number,
+                u.unit_id,
+                u.unit_number,
                 t.full_name AS tenant_name,
                 p.amount,
                 p.payment_date,
@@ -105,7 +123,7 @@ try {
         }
 
         $tenantStmt = $pdo->prepare("
-            SELECT tenant_id, full_name, email
+            SELECT tenant_id, full_name, email, move_in_date
             FROM tenants
             WHERE unit_id = :unit_id
               AND status = 'Active'
@@ -120,7 +138,8 @@ try {
             ], 400);
         }
 
-        $today = (new DateTimeImmutable('today'))->format('Y-m-d');
+        $today = new DateTimeImmutable('today');
+        $todayString = $today->format('Y-m-d');
         $amount = round((float)$unit['monthly_rent'], 2);
 
         if ($amount <= 0) {
@@ -129,27 +148,22 @@ try {
             ], 400);
         }
 
-        // Use one payment record for the unit's monthly rent.
-        // The payment is associated with the first active tenant.
-        $tenant = $tenants[0];
+        // One payment record per unit, associated with its first active tenant.
+        $primaryTenant = $tenants[0];
 
         $duplicateStmt = $pdo->prepare("
             SELECT payment_id
             FROM payments
             WHERE tenant_id = :tenant_id
-              AND payment_date >= :month_start
-              AND payment_date <= :month_end
+              AND payment_date BETWEEN :month_start AND :month_end
               AND status = 'Paid'
             LIMIT 1
         ");
 
-        $monthStart = date('Y-m-01');
-        $monthEnd = date('Y-m-t');
-
         $duplicateStmt->execute([
-            'tenant_id' => $tenant['tenant_id'],
-            'month_start' => $monthStart,
-            'month_end' => $monthEnd
+            'tenant_id' => $primaryTenant['tenant_id'],
+            'month_start' => $today->format('Y-m-01'),
+            'month_end' => $today->format('Y-m-t')
         ]);
 
         if ($duplicateStmt->fetch()) {
@@ -157,6 +171,18 @@ try {
                 'error' => 'This unit already has a paid record for this month.'
             ], 409);
         }
+
+        $dueDay = 1;
+
+        if (!empty($primaryTenant['move_in_date'])) {
+            $moveIn = new DateTimeImmutable(
+                (string)$primaryTenant['move_in_date']
+            );
+            $dueDay = (int)$moveIn->format('d');
+        }
+
+        $dueDate = getMonthlyDueDate($dueDay, $today);
+        $nextDue = getNextDueDate($dueDay, $today);
 
         $insert = $pdo->prepare("
             INSERT INTO payments (
@@ -181,15 +207,47 @@ try {
         ");
 
         $insert->execute([
-            'tenant_id' => $tenant['tenant_id'],
+            'tenant_id' => $primaryTenant['tenant_id'],
             'amount' => $amount,
-            'payment_date' => $today,
+            'payment_date' => $todayString,
             'payment_method' => trim((string)($data['paymentMethod'] ?? 'Cash')),
             'reference_number' => $data['referenceNumber'] ?? null,
             'notes' => $data['notes'] ?? null
         ]);
 
         $paymentId = (int)$pdo->lastInsertId();
+
+        // Send receipts only after the payment has been saved.
+        $emailsSent = 0;
+        $emailsFailed = 0;
+
+        foreach ($tenants as $tenant) {
+            $email = trim((string)($tenant['email'] ?? ''));
+
+            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                continue;
+            }
+
+            try {
+                $sent = sendReceipt(
+                    $email,
+                    (string)$tenant['full_name'],
+                    (string)$unit['unit_number'],
+                    $amount,
+                    $dueDate,
+                    $nextDue
+                );
+
+                if ($sent) {
+                    $emailsSent++;
+                } else {
+                    $emailsFailed++;
+                }
+            } catch (Throwable $mailError) {
+                error_log('Receipt email error: ' . $mailError->getMessage());
+                $emailsFailed++;
+            }
+        }
 
         paymentRespond([
             'payment' => [
@@ -198,12 +256,15 @@ try {
                 'unitNumber' => $unit['unit_number'],
                 'tenants' => implode(', ', array_column($tenants, 'full_name')),
                 'amount' => $amount,
-                'dueDate' => $today,
-                'paidOn' => $today,
-                'paymentDate' => $today,
+                'dueDate' => $dueDate,
+                'paidOn' => $todayString,
+                'paymentDate' => $todayString,
                 'status' => 'Paid',
                 'createdAt' => (int)(microtime(true) * 1000)
             ],
+            'nextDueDate' => $nextDue,
+            'emailsSent' => $emailsSent,
+            'emailsFailed' => $emailsFailed,
             'message' => 'Payment recorded successfully.'
         ], 201);
     }
@@ -212,5 +273,7 @@ try {
 
 } catch (Throwable $e) {
     error_log('Payments API error: ' . $e->getMessage());
-    paymentRespond(['error' => 'Unable to process the payment request.'], 500);
+    paymentRespond([
+        'error' => 'Unable to process the payment request.'
+    ], 500);
 }
