@@ -43,3 +43,18 @@ CREATE TABLE IF NOT EXISTS payments (
     FOREIGN KEY (unit_id) REFERENCES units(id)
     ON DELETE CASCADE
 );
+
+ALTER TABLE units   ADD COLUMN share_token CHAR(32) NULL UNIQUE;
+ALTER TABLE tenants ADD COLUMN moved_out_unit_id INT NULL;
+
+CREATE TABLE IF NOT EXISTS unit_photos (
+  photo_id   INT AUTO_INCREMENT PRIMARY KEY,
+  unit_id    INT NOT NULL,
+  token      CHAR(32) NOT NULL UNIQUE,
+  image_data MEDIUMBLOB NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_unit_photos_unit (unit_id),
+  CONSTRAINT fk_unit_photos_unit FOREIGN KEY (unit_id)
+    REFERENCES units(unit_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
