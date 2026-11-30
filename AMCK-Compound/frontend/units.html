@@ -20,17 +20,20 @@
    </section>
    <section class="card">
     <div class="toolbar">
-     <input type="search" id="unit-search" placeholder="Search unit or tenant" aria-label="Search units">
-     <select id="unit-filter" aria-label="Filter units">
-       <option value="all">All units</option>
-       <option value="occupied">Occupied</option>
-       <option value="vacant">Vacant</option>
-       <option value="paid">Paid</option>
-       <option value="pending">Pending</option>
-       <option value="overdue">Overdue</option>
-     </select>
-     <button type="button" class="btn btn-danger" id="bulk-delete" disabled>Delete Selected</button>
+      <input type="search" id="unit-search" placeholder="Search unit or tenant" aria-label="Search units">
+      <select id="unit-filter" aria-label="Filter units">
+        <option value="all">All units</option>
+        <option value="occupied">Occupied</option>
+        <option value="vacant">Vacant</option>
+        <option value="paid">Paid</option>
+        <option value="pending">Pending</option>
+        <option value="overdue">Overdue</option>
+      </select>
+      <button type="button" class="btn btn-danger" id="bulk-delete" disabled>Delete Selected</button>
     </div>
+
+      <button type="button" class="add-row add-row-top" id="add-unit" style="margin-bottom: 24px;">+ Add Unit</button>
+
     <div id="units-list"></div>
    </section>
   </main>

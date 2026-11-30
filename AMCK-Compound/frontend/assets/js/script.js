@@ -13,7 +13,9 @@
     Overdue: 'badge-overdue',
     Pending: 'badge-pending',
     Vacant: 'badge-vacant',
-    Occupied: 'badge-occupied'
+    Occupied: 'badge-occupied',
+    Active: 'badge-paid',
+    'Moved Out': 'badge-vacant'
   };
 
   function esc(value) {
@@ -276,6 +278,336 @@
     });
   }
 
+  function openLightbox(urls, start) {
+    let index = start || 0;
+    let scale = 1;
+
+    const el = document.createElement('div');
+    el.className = 'lightbox';
+    el.innerHTML =
+      '<div class="lightbox-bar">' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="out" aria-label="Zoom out">&minus;</button>' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="reset">Reset</button>' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="in" aria-label="Zoom in">+</button>' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="close" aria-label="Close">&times;</button></div>' +
+      (urls.length > 1
+        ? '<button type="button" class="lightbox-nav lightbox-prev" data-lb="prev" aria-label="Previous photo">&lsaquo;</button>' +
+          '<button type="button" class="lightbox-nav lightbox-next" data-lb="next" aria-label="Next photo">&rsaquo;</button>'
+        : '') +
+      '<div class="lightbox-stage"><img alt="Unit photo"></div>';
+
+    const stage = el.querySelector('.lightbox-stage');
+    const img = el.querySelector('img');
+
+    function apply() {
+      img.src = urls[index];
+      img.style.width = scale === 1 ? 'auto' : (scale * 100) + '%';
+      img.style.maxWidth = scale === 1 ? '100%' : 'none';
+      img.style.maxHeight = scale === 1 ? 'calc(100vh - 72px)' : 'none';
+      img.style.cursor = scale === 1 ? 'zoom-in' : 'grab';
+      if (scale === 1) {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      }
+    }
+
+    function setScale(next) {
+      scale = Math.max(1, Math.min(5, next));
+      apply();
+    }
+
+    function go(step) {
+      index = (index + step + urls.length) % urls.length;
+      scale = 1;
+      apply();
+    }
+
+    function close() {
+      document.removeEventListener('keydown', onKey, true);
+      el.remove();
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (e.key === 'ArrowLeft' && urls.length > 1) go(-1);
+      else if (e.key === 'ArrowRight' && urls.length > 1) go(1);
+      else if (e.key === '+' || e.key === '=') setScale(scale + 0.5);
+      else if (e.key === '-') setScale(scale - 0.5);
+    }
+
+    el.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-lb]');
+      if (btn) {
+        const a = btn.dataset.lb;
+        if (a === 'close') close();
+        else if (a === 'in') setScale(scale + 0.5);
+        else if (a === 'out') setScale(scale - 0.5);
+        else if (a === 'reset') setScale(1);
+        else if (a === 'prev') go(-1);
+        else if (a === 'next') go(1);
+        return;
+      }
+      if (e.target === stage) close();
+    });
+
+    img.addEventListener('dblclick', function () {
+      setScale(scale === 1 ? 2.5 : 1);
+    });
+
+    el.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      setScale(scale + (e.deltaY < 0 ? 0.25 : -0.25));
+    }, { passive: false });
+
+    // Drag to pan when zoomed in.
+    let drag = null;
+    stage.addEventListener('mousedown', function (e) {
+      if (scale === 1) return;
+      drag = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!drag || !el.isConnected) return;
+      stage.scrollLeft = drag.left - (e.clientX - drag.x);
+      stage.scrollTop = drag.top - (e.clientY - drag.y);
+    });
+    window.addEventListener('mouseup', function () { drag = null; });
+
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(el);
+    apply();
+  }
+
+  function tenantHistoryTable(rows) {
+    return (
+      '<div class="table-wrap"><table><thead><tr><th>Tenant</th><th>Contact</th><th>Move-in</th><th>Move-out</th><th>Status</th></tr></thead><tbody>' +
+      rows.map(function (t) {
+        return '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.mobile || '-') + '</td><td>' +
+          fmtDate(t.moveInDate) + '</td><td>' +
+          (t.moveOutDate ? fmtDate(t.moveOutDate) : '<span class="muted">Current</span>') +
+          '</td><td>' + badge(t.status) + '</td></tr>';
+      }).join('') +
+      '</tbody></table></div>'
+    );
+  }
+
+  async function openShareModal(unitId) {
+    const unit = await Api.getUnit(unitId);
+    if (!unit) return;
+
+    let link = '';
+    try {
+      link = await Api.createShareLink(unitId);
+    } catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    const fb = 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(link);
+
+    const body = openModal({
+      title: 'Share ' + unitLabel(unit),
+      body:
+        '<p class="modal-text">Anyone with this link can see the unit details and photos. ' +
+        'Tenant and payment information is never included.</p>' +
+        '<div class="copy-row"><input type="text" id="share-input" readonly value="' + esc(link) +
+        '" aria-label="Unit share link"><button type="button" class="btn btn-primary" id="copy-share">Copy</button></div>' +
+        '<div class="modal-actions">' +
+        '<a class="btn btn-ghost" href="' + esc(fb) + '" target="_blank" rel="noopener">Facebook</a>' +
+        (navigator.share ? '<button type="button" class="btn btn-ghost" id="native-share">More...</button>' : '') +
+        '<a class="btn btn-ghost" href="' + esc(link) + '" target="_blank" rel="noopener">Preview</a>' +
+        '<button type="button" class="btn btn-ghost" data-close-modal>Close</button></div>'
+    });
+
+    const input = body.querySelector('#share-input');
+
+    body.querySelector('#copy-share').addEventListener('click', function () {
+      input.select();
+      const ok = function () { toast('Link copied.'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(ok, function () {
+          document.execCommand('copy');
+          ok();
+        });
+      } else {
+        document.execCommand('copy');
+        ok();
+      }
+    });
+
+    const nativeBtn = body.querySelector('#native-share');
+    if (nativeBtn) {
+      nativeBtn.addEventListener('click', function () {
+        navigator.share({ title: unitLabel(unit) + ' | AMCK Compound', url: link }).catch(function () {});
+      });
+    }
+  }
+
+  function openLightbox(urls, start) {
+    let index = start || 0;
+    let scale = 1;
+
+    const el = document.createElement('div');
+    el.className = 'lightbox';
+    el.innerHTML =
+      '<div class="lightbox-bar">' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="out" aria-label="Zoom out">&minus;</button>' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="reset">Reset</button>' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="in" aria-label="Zoom in">+</button>' +
+      '<button type="button" class="btn btn-light btn-sm" data-lb="close" aria-label="Close">&times;</button></div>' +
+      (urls.length > 1
+        ? '<button type="button" class="lightbox-nav lightbox-prev" data-lb="prev" aria-label="Previous photo">&lsaquo;</button>' +
+          '<button type="button" class="lightbox-nav lightbox-next" data-lb="next" aria-label="Next photo">&rsaquo;</button>'
+        : '') +
+      '<div class="lightbox-stage"><img alt="Unit photo"></div>';
+
+    const stage = el.querySelector('.lightbox-stage');
+    const img = el.querySelector('img');
+
+    function apply() {
+      img.src = urls[index];
+      img.style.width = scale === 1 ? 'auto' : (scale * 100) + '%';
+      img.style.maxWidth = scale === 1 ? '100%' : 'none';
+      img.style.maxHeight = scale === 1 ? 'calc(100vh - 72px)' : 'none';
+      img.style.cursor = scale === 1 ? 'zoom-in' : 'grab';
+      if (scale === 1) {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      }
+    }
+
+    function setScale(next) {
+      scale = Math.max(1, Math.min(5, next));
+      apply();
+    }
+
+    function go(step) {
+      index = (index + step + urls.length) % urls.length;
+      scale = 1;
+      apply();
+    }
+
+    function close() {
+      document.removeEventListener('keydown', onKey, true);
+      el.remove();
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (e.key === 'ArrowLeft' && urls.length > 1) go(-1);
+      else if (e.key === 'ArrowRight' && urls.length > 1) go(1);
+      else if (e.key === '+' || e.key === '=') setScale(scale + 0.5);
+      else if (e.key === '-') setScale(scale - 0.5);
+    }
+
+    el.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-lb]');
+      if (btn) {
+        const a = btn.dataset.lb;
+        if (a === 'close') close();
+        else if (a === 'in') setScale(scale + 0.5);
+        else if (a === 'out') setScale(scale - 0.5);
+        else if (a === 'reset') setScale(1);
+        else if (a === 'prev') go(-1);
+        else if (a === 'next') go(1);
+        return;
+      }
+      if (e.target === stage) close();
+    });
+
+    img.addEventListener('dblclick', function () {
+      setScale(scale === 1 ? 2.5 : 1);
+    });
+
+    el.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      setScale(scale + (e.deltaY < 0 ? 0.25 : -0.25));
+    }, { passive: false });
+
+    // Drag to pan when zoomed in.
+    let drag = null;
+    stage.addEventListener('mousedown', function (e) {
+      if (scale === 1) return;
+      drag = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!drag || !el.isConnected) return;
+      stage.scrollLeft = drag.left - (e.clientX - drag.x);
+      stage.scrollTop = drag.top - (e.clientY - drag.y);
+    });
+    window.addEventListener('mouseup', function () { drag = null; });
+
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(el);
+    apply();
+  }
+
+  function tenantHistoryTable(rows) {
+    return (
+      '<div class="table-wrap"><table><thead><tr><th>Tenant</th><th>Contact</th><th>Move-in</th><th>Move-out</th><th>Status</th></tr></thead><tbody>' +
+      rows.map(function (t) {
+        return '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.mobile || '-') + '</td><td>' +
+          fmtDate(t.moveInDate) + '</td><td>' +
+          (t.moveOutDate ? fmtDate(t.moveOutDate) : '<span class="muted">Current</span>') +
+          '</td><td>' + badge(t.status) + '</td></tr>';
+      }).join('') +
+      '</tbody></table></div>'
+    );
+  }
+
+  async function openShareModal(unitId) {
+    const unit = await Api.getUnit(unitId);
+    if (!unit) return;
+
+    let link = '';
+    try {
+      link = await Api.createShareLink(unitId);
+    } catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    const fb = 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(link);
+
+    const body = openModal({
+      title: 'Share ' + unitLabel(unit),
+      body:
+        '<p class="modal-text">Anyone with this link can see the unit details and photos. ' +
+        'Tenant and payment information is never included.</p>' +
+        '<div class="copy-row"><input type="text" id="share-input" readonly value="' + esc(link) +
+        '" aria-label="Unit share link"><button type="button" class="btn btn-primary" id="copy-share">Copy</button></div>' +
+        '<div class="modal-actions">' +
+        '<a class="btn btn-ghost" href="' + esc(fb) + '" target="_blank" rel="noopener">Facebook</a>' +
+        (navigator.share ? '<button type="button" class="btn btn-ghost" id="native-share">More...</button>' : '') +
+        '<a class="btn btn-ghost" href="' + esc(link) + '" target="_blank" rel="noopener">Preview</a>' +
+        '<button type="button" class="btn btn-ghost" data-close-modal>Close</button></div>'
+    });
+
+    const input = body.querySelector('#share-input');
+
+    body.querySelector('#copy-share').addEventListener('click', function () {
+      input.select();
+      const ok = function () { toast('Link copied.'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(ok, function () {
+          document.execCommand('copy');
+          ok();
+        });
+      } else {
+        document.execCommand('copy');
+        ok();
+      }
+    });
+
+    const nativeBtn = body.querySelector('#native-share');
+    if (nativeBtn) {
+      nativeBtn.addEventListener('click', function () {
+        navigator.share({ title: unitLabel(unit) + ' | AMCK Compound', url: link }).catch(function () {});
+      });
+    }
+  }
+
   async function openLinkModal(unitId) {
     const unit = await Api.getUnit(unitId);
     if (!unit) return;
@@ -317,8 +649,20 @@
   }
 
   async function openUnitDetails(unitId, refresh) {
-    const [unit, payments] = await Promise.all([Api.getUnit(unitId), Api.getPayments(unitId)]);
+    const [unit, payments, photos, history] = await Promise.all([
+      Api.getUnit(unitId),
+      Api.getPayments(unitId),
+      Api.getUnitPhotos(unitId),
+      Api.getTenantHistory(unitId)
+    ]);
     if (!unit) return;
+    const photoUrls = photos.map(function (p) { return Api.photoUrl(p.token); });
+    const photosHtml = photoUrls.length
+      ? '<div class="photo-grid">' + photoUrls.map(function (u, i) {
+        return '<button type="button" class="photo-thumb" data-photo="' + i + '" aria-label="View photo ' + (i + 1) + '">' +
+          '<img src="' + esc(u) + '" alt="Photo ' + (i + 1) + '" loading="lazy"></button>';
+    }).join('') + '</div>'
+    : '<p class="muted">No photos yet.</p>';
     const occupied = unit.occupancy === 'occupied';
     const tenants = unit.tenants && unit.tenants.length
       ? '<ul class="plain-list">' + unit.tenants.map(function (t) {
@@ -342,12 +686,16 @@
         '<div><span class="label">Bathrooms</span><strong>' + value(unit.bathrooms) + '</strong></div>' +
         '</div>' +
         (unit.notes ? '<div class="detail-section"><h3>Additional Details</h3><p>' + esc(unit.notes) + '</p></div>' : '') +
+        '<div class="detail-section"><h3>Photos</h3>' + photosHtml + '</div>' +
         '<div class="detail-section"><h3>Tenants</h3>' + tenants + '</div>' +
         '<div class="detail-section"><h3>Payment History</h3>' +
         (payments.length ? paymentsTable(payments) : '<p class="muted">No payments recorded yet.</p>') + '</div>' +
+        '<div class="detail-section"><h3>Tenant History</h3>' +
+        (history.length ? tenantHistoryTable(history) : '<p class="muted">No tenant history yet.</p>') + '</div>' +
         '<div class="modal-actions">' +
         (occupied && unit.paymentStatus !== 'Paid' ? '<button type="button" class="btn btn-primary" data-detail="pay">Mark as Paid</button>' : '') +
         (occupied ? '<button type="button" class="btn btn-ghost" data-detail="link">Generate Tenant Link</button>' : '') +
+        '<button type="button" class="btn btn-ghost" data-detail="Share">Share</button>' +
         '<button type="button" class="btn btn-ghost" data-close-modal>Close</button></div>'
     });
 
@@ -366,6 +714,18 @@
         openLinkModal(unitId);
       });
     }
+    const shareBtn = body.querySelector('[data-detail="share"]');
+    if (shareBtn) {
+      shareBtn.addEventListener('click', function () {
+      openShareModal(unitId);
+    });
+    }
+
+    body.querySelectorAll('[data-photo]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openLightbox(photoUrls, Number(btn.dataset.photo));
+      });
+    });
   }
 
   function initDashboard() {
@@ -433,13 +793,18 @@
   }
 
   async function openUnitForm(unitId, done) {
+    const MAX_PHOTOS = 8;
     const editing = unitId ? await Api.getUnit(unitId) : null;
+    const existing = editing ? await Api.getUnitPhotos(unitId) : [];
+    const pending = [];
+    const removeIds = new Set();
+
     const body = openModal({
       title: editing ? 'Edit Unit' : 'Add Unit',
       body:
         '<form class="form" id="unit-form">' +
         '<div class="form-grid">' +
-        '<label class="field"><span>Unit Number</span><input name="number" required maxlength="20"></label>' +
+        '<label class="field"><span>Unit Number (1-99)</span><input name="number" required maxlength="2" inputmode="numeric" pattern="[0-9]{1,2}" title="Enter a number from 1 to 99"></label>' +
         '<label class="field"><span>Floors</span><input name="floors" type="number" min="0" step="1"></label>' +
         '<label class="field"><span>Bedrooms</span><input name="bedrooms" type="number" min="0" step="1"></label>' +
         '<label class="field"><span>Bathrooms</span><input name="bathrooms" type="number" min="0" step="1"></label>' +
@@ -449,6 +814,11 @@
             '<label class="field"><span>Occupancy</span><select name="occupancy"><option value="vacant">Vacant</option><option value="occupied">Occupied</option></select></label>'
           : '') +
         '</div>' +
+        '<div class="field"><span>Photos</span>' +
+        '<div class="photo-grid" id="photo-grid"></div>' +
+        '<div class="photo-actions"><button type="button" class="btn btn-ghost btn-sm" id="photo-upload">Upload Photo</button>' +
+        '<input type="file" id="photo-input" accept="image/*" multiple hidden></div>' +
+        '<small>Up to ' + MAX_PHOTOS + ' photos. They are resized automatically.</small></div>' +
         '<label class="field"><span>Additional Details</span><textarea name="notes" rows="3" maxlength="300" placeholder="Other details about this unit"></textarea></label>' +
         '<p class="form-error" role="alert" hidden></p>' +
         '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">' +
@@ -457,6 +827,10 @@
     });
 
     const form = body.querySelector('#unit-form');
+    const grid = body.querySelector('#photo-grid');
+    const uploadBtn = body.querySelector('#photo-upload');
+    const fileInput = body.querySelector('#photo-input');
+
     if (editing) {
       form.elements.number.value = editing.number;
       form.elements.floors.value = editing.floors === null ? '' : editing.floors;
@@ -465,21 +839,86 @@
       form.elements.notes.value = editing.notes || '';
     }
 
+    function photoCount() {
+      return existing.filter(function (p) { return !removeIds.has(p.id); }).length + pending.length;
+    }
+
+    function renderPhotos() {
+      const items = [];
+      existing.forEach(function (p) {
+        if (!removeIds.has(p.id)) items.push({ kind: 'old', key: p.id, src: Api.photoUrl(p.token) });
+      });
+      pending.forEach(function (p, i) {
+        items.push({ kind: 'new', key: i, src: p.dataUrl });
+      });
+
+      grid.innerHTML = items.length
+        ? items.map(function (it) {
+            return '<figure class="photo-item"><img src="' + esc(it.src) + '" alt="Unit photo">' +
+              '<button type="button" class="btn btn-sm btn-danger-soft" data-kind="' + it.kind +
+              '" data-key="' + it.key + '">Delete Photo</button></figure>';
+          }).join('')
+        : '<p class="muted">No photos yet.</p>';
+
+      uploadBtn.disabled = items.length >= MAX_PHOTOS;
+    }
+
+    uploadBtn.addEventListener('click', function () { fileInput.click(); });
+
+    fileInput.addEventListener('change', async function () {
+      const files = Array.from(fileInput.files);
+      fileInput.value = '';
+
+      for (const file of files) {
+        if (photoCount() >= MAX_PHOTOS) {
+          showFormError(form, 'You can add up to ' + MAX_PHOTOS + ' photos.');
+          break;
+        }
+        try {
+          pending.push({ dataUrl: await Api.prepareImage(file) });
+        } catch (error) {
+          showFormError(form, error.message);
+        }
+      }
+      renderPhotos();
+    });
+
+    grid.addEventListener('click', function (e) {
+      const btn = e.target.closest('button[data-kind]');
+      if (!btn) return;
+      if (btn.dataset.kind === 'old') removeIds.add(Number(btn.dataset.key));
+      else pending.splice(Number(btn.dataset.key), 1);
+      renderPhotos();
+    });
+
+    renderPhotos();
+
     bindForm(form, async function () {
       const data = Object.fromEntries(new FormData(form).entries());
+      let id = unitId;
+
       try {
         if (editing) {
           await Api.updateUnit(unitId, data);
-          toast('Unit updated.');
         } else {
-          await Api.addUnit(data);
-          toast('Unit added.');
+          const created = await Api.addUnit(data);
+          id = created.id;
         }
-        closeModal();
-        if (done) await done();
       } catch (error) {
         showFormError(form, error.message);
+        return;
       }
+
+      try {
+        if (removeIds.size) await Api.deleteUnitPhotos(Array.from(removeIds));
+        for (const p of pending) await Api.uploadUnitPhoto(id, p.dataUrl);
+        toast(editing ? 'Unit updated.' : 'Unit added.');
+      } catch (error) {
+        toast('Unit saved, but a photo failed: ' + error.message, 'error');
+      }
+
+      closeModal();
+      if (done) await done();
     });
   }
 
@@ -569,7 +1008,6 @@
               '<td>' + fmtDate(u.dueDate) + '</td>' +
               '<td>' + badge(u.paymentStatus) + (Number(u.balance) > 0 ? '<span class="cell-note">' + money(u.balance) + ' unpaid</span>' : '') + '</td>' +
               '<td class="actions">' + payAction +
-              '<button type="button" class="btn btn-sm btn-ghost" data-action="link"' + (vacant ? ' disabled' : '') + '>Link</button>' +
               '<button type="button" class="btn btn-sm btn-ghost" data-action="edit">Edit</button>' +
               '<button type="button" class="btn btn-sm btn-danger-soft" data-action="delete"' + (vacant ? '' : ' disabled title="Only vacant units can be deleted"') + '>Delete</button>' +
               '</td></tr>';
@@ -581,7 +1019,7 @@
           : emptyState('No units yet', 'Add your first unit to get started.');
       }
 
-      list.innerHTML = table + '<button type="button" class="add-row" data-action="add">+ Add Unit</button>';
+      list.innerHTML = table;
       updateBulk();
     }
 
@@ -667,6 +1105,10 @@
     document.getElementById('unit-filter').addEventListener('change', function (e) {
       state.filter = e.target.value;
       render();
+    });
+
+    document.getElementById('add-unit').addEventListener('click', function () {
+      openUnitForm(null, render);
     });
 
     bulkBtn.addEventListener('click', function () {
@@ -1013,9 +1455,63 @@
       '. For updates or questions, please contact your landlord.</p>';
   }
 
+  async function initShare() {
+    const root = document.getElementById('share-root');
+    const token = new URLSearchParams(window.location.search).get('u');
+
+    let data = null;
+    try {
+      data = token ? await Api.getPublicUnit(token) : null;
+    } catch (error) {
+      data = null;
+    }
+
+    if (!data || !data.unit) {
+      root.innerHTML = '<div class="card">' + emptyState('Link not valid', 'This unit link is invalid or no longer available.') + '</div>';
+      return;
+    }
+
+    const u = data.unit;
+    const urls = data.photos.map(function (t) { return Api.photoUrl(t); });
+    const available = u.status === 'Vacant';
+    const yesNo = function (v) { return v ? 'Yes' : 'No'; };
+
+    root.innerHTML =
+      '<section class="profile-hero"><div><h1>Unit ' + esc(u.number) + '</h1><p class="muted">Apartment unit details</p></div>' +
+      '<span class="badge ' + (available ? 'badge-paid' : 'badge-occupied') + '">' + (available ? 'Available' : 'Not available') + '</span></section>' +
+      '<section class="card"><h2 class="section-title">Photos</h2><div style="margin-top:14px">' +
+      (urls.length
+        ? '<div class="photo-grid">' + urls.map(function (src, i) {
+            return '<button type="button" class="photo-thumb" data-photo="' + i + '" aria-label="View photo ' + (i + 1) + '">' +
+              '<img src="' + esc(src) + '" alt="Photo ' + (i + 1) + ' of Unit ' + esc(u.number) + '" loading="lazy"></button>';
+          }).join('') + '</div><p class="muted" style="margin-top:10px">Tap a photo to zoom in.</p>'
+        : '<p class="muted">No photos available.</p>') +
+      '</div></section>' +
+      '<section class="card"><h2 class="section-title">Unit Details</h2><div class="detail-grid" style="margin-top:14px">' +
+      '<div><span class="label">Monthly Rent</span><strong>' + money(u.rent) + '</strong></div>' +
+      '<div><span class="label">Floors</span><strong>' + value(u.floors) + '</strong></div>' +
+      '<div><span class="label">Bedrooms</span><strong>' + value(u.bedrooms) + '</strong></div>' +
+      '<div><span class="label">Bathrooms</span><strong>' + value(u.bathrooms) + '</strong></div>' +
+      '<div><span class="label">Sink</span><strong>' + yesNo(u.hasSink) + '</strong></div>' +
+      '<div><span class="label">Laundry Area</span><strong>' + yesNo(u.hasLaundryArea) + '</strong></div></div>' +
+      (u.notes ? '<p>' + esc(u.notes) + '</p>' : '') + '</section>' +
+      '<p class="notice">For inquiries, please contact the landlord.</p>';
+
+    root.querySelectorAll('[data-photo]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openLightbox(urls, Number(btn.dataset.photo));
+      });
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', async function () {
     if (page === 'profile') {
       initProfile();
+      return;
+    }
+
+    if (page === 'share') {
+      initShare();
       return;
     }
 
@@ -1038,7 +1534,8 @@
       units: initUnits,
       tenants: initTenants,
       payments: initPayments,
-      history: initHistory
+      history: initHistory,
+      share: initShare
     };
 
     if (handlers[page]) handlers[page]();

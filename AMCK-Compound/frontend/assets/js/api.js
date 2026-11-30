@@ -308,6 +308,66 @@
     }
   }
 
+  function photoUrl(token) {
+    return BASE + '/photo.php?t=' + encodeURIComponent(token);
+  }
+
+  // Resizes to max 1280px and returns a JPEG data URL.
+  function prepareImage(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file || !/^image\//.test(file.type)) {
+        reject(new Error('Please choose an image file.'));
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function () {
+        const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('Could not read that image. Try a JPG or PNG.'));
+      };
+      img.src = url;
+    });
+  }
+
+  async function getUnitPhotos(unitId) {
+    return (await request('GET', 'unit-photos', undefined, { unitId: unitId })).photos;
+  }
+
+  async function uploadUnitPhoto(unitId, image) {
+    return (await request('POST', 'unit-photos', { unitId: unitId, image: image })).photo;
+  }
+
+  async function deleteUnitPhotos(ids) {
+    return request('DELETE', 'unit-photos', { ids: ids });
+  }
+
+  async function getTenantHistory(unitId) {
+    return (await request('GET', 'tenant-history', undefined, { unitId: unitId })).history;
+  }
+
+  async function createShareLink(unitId) {
+    const data = await request('POST', 'share', { unitId: unitId });
+    const url = new URL('unit-details.html', global.location.href);
+    url.searchParams.set('u', data.token);
+    return url.href;
+  }
+
+  async function getPublicUnit(token) {
+    return request('GET', 'public-unit', undefined, { token: token });
+  }
+
   global.Api = {
     parseISO,
     todayISO,
@@ -331,6 +391,14 @@
     getPayments,
     getStats,
     generateProfileLink,
-    readProfileFromUrl
+    readProfileFromUrl,
+    photoUrl,
+    prepareImage,
+    getUnitPhotos,
+    uploadUnitPhoto,
+    deleteUnitPhotos,
+    getTenantHistory,
+    createShareLink,
+    getPublicUnit,
   };
 })(globalThis);

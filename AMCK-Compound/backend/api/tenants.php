@@ -336,16 +336,20 @@ try {
 
         // Payments reference tenants, so retain payment history.
         // Mark the tenant as moved out instead of deleting the record.
+        // Update the tenant's status to 'Moved Out' and set the move_out_date to today
+        // Note: This approach ensures that historical data remains intact for reporting and auditing purposes.
         $update = $pdo->prepare("
             UPDATE tenants
             SET status = 'Moved Out',
                 move_out_date = :move_out_date,
+                moved_out_unit_id = :previous_unit_id,
                 unit_id = NULL
             WHERE tenant_id = :id
-        ");
+            ");
 
         $update->execute([
             'move_out_date' => date('Y-m-d'),
+            'previous_unit_id' => $tenant['unit_id'],
             'id' => $id
         ]);
 

@@ -154,11 +154,15 @@ if ($method === 'POST') {
         respond(['error' => 'Unit number is required.'], 400);
     }
 
+    if (!preg_match('/^[0-9]{1,2}$/', $number) || (int)$number < 1) {
+        respond(['error' => 'Unit number must be a number from 1 to 99.'], 400);
+    }
+
     $duplicate = $pdo->prepare("
-        SELECT unit_id
-        FROM units
-        WHERE LOWER(unit_number) = LOWER(:number)
+        SELECT unit_id FROM units
+        WHERE CAST(unit_number AS UNSIGNED) = :number
     ");
+    $duplicate->execute(['number' => (int)$number]);
 
     $duplicate->execute(['number' => $number]);
 
@@ -301,11 +305,11 @@ if ($method === 'PUT' || $method === 'PATCH') {
         }
 
         $duplicate = $pdo->prepare("
-            SELECT unit_id
-            FROM units
-            WHERE LOWER(unit_number) = LOWER(:number)
+            SELECT unit_id FROM units
+            WHERE CAST(unit_number AS UNSIGNED) = :number
             AND unit_id <> :id
         ");
+        $duplicate->execute(['number' => (int)$number, 'id' => $id]);
 
         $duplicate->execute([
             'number' => $number,
