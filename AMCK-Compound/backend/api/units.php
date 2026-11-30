@@ -1,3 +1,4 @@
+
 <?php
 declare(strict_types=1);
 
@@ -53,7 +54,6 @@ function hydrateUnit(
 
         while ($cursor < $todayObj && $cyclesDue < 600) {
             $cyclesDue++;
-
             $nextMonth = $cursor->modify('first day of next month');
 
             $cursor = $nextMonth->setDate(
@@ -115,6 +115,7 @@ function loadTenantsGrouped(PDO $pdo): array {
     return $grouped;
 }
 
+/* GET: Retrieve units */
 if ($method === 'GET') {
     $id = $_GET['id'] ?? null;
     $groupedTenants = loadTenantsGrouped($pdo);
@@ -164,6 +165,7 @@ if ($method === 'GET') {
     exit;
 }
 
+/* POST: Create unit */
 if ($method === 'POST') {
     $data = readJsonInput();
     $number = trim((string)($data['number'] ?? ''));
@@ -268,6 +270,7 @@ if ($method === 'POST') {
     exit;
 }
 
+/* PUT/PATCH: Update unit */
 if ($method === 'PUT' || $method === 'PATCH') {
     $data = readJsonInput();
     $id = (string)($data['id'] ?? ($_GET['id'] ?? ''));
@@ -458,6 +461,7 @@ if ($method === 'PUT' || $method === 'PATCH') {
     exit;
 }
 
+/* DELETE: Delete vacant units */
 if ($method === 'DELETE') {
     $data = readJsonInput();
     $ids = [];
@@ -465,7 +469,7 @@ if ($method === 'DELETE') {
     if (!empty($data['ids']) && is_array($data['ids'])) {
         $ids = array_values(array_filter(array_map('strval', $data['ids'])));
     } elseif (!empty($_GET['id'])) {
-        $ids = [(string)$_GET['id'];
+        $ids = [(string)$_GET['id']];
     } elseif (!empty($data['id'])) {
         $ids = [(string)$data['id']];
     }
