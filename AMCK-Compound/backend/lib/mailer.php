@@ -87,7 +87,7 @@ function sendReceipt(
     return sendMail(
         $to,
         $name,
-        'Rent Payment Receipt - Unit ' . $unitNumber,
+        'Payment Receipt',
         $html
     );
 }
