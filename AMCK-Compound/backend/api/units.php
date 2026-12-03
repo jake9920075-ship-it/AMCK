@@ -230,9 +230,8 @@ if ($method === 'GET') {
     }
 
     $stmt = $pdo->query("
-        SELECT *
-        FROM units
-        ORDER BY unit_number ASC
+        SELECT * FROM units
+        ORDER BY CAST(unit_number AS UNSIGNED) ASC, unit_number ASC
     ");
 
     $units = [];

@@ -21,7 +21,7 @@ try {
     $units = $pdo->query("
         SELECT *
         FROM units
-        ORDER BY unit_number ASC
+        ORDER BY CAST(unit_number AS UNSIGNED) ASC, unit_number ASC
     ")->fetchAll(PDO::FETCH_ASSOC);
 
     $tenants = $pdo->query("
