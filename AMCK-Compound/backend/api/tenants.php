@@ -15,7 +15,48 @@ function tenantRespond(array $data, int $status = 200): void {
     exit;
 }
 
-function tenantFormat(array $tenant, ?array $unit): array {
+function loadPaidUnitIds(PDO $pdo): array {
+    $today = new DateTimeImmutable('today');
+
+    $stmt = $pdo->prepare("
+        SELECT DISTINCT t.unit_id
+        FROM payments p
+        INNER JOIN tenants t ON t.tenant_id = p.tenant_id
+        WHERE p.payment_date BETWEEN :month_start AND :month_end
+          AND p.status = 'Paid'
+          AND t.unit_id IS NOT NULL
+    ");
+    $stmt->execute([
+        'month_start' => $today->format('Y-m-01'),
+        'month_end' => $today->format('Y-m-t')
+    ]);
+
+    return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+}
+
+function computePaymentStatus(array $tenant, array $paidUnitIds): ?string {
+    if (($tenant['status'] ?? '') !== 'Active' || $tenant['unit_id'] === null) {
+        return null;
+    }
+
+    if (in_array((int)$tenant['unit_id'], $paidUnitIds, true)) {
+        return 'Paid';
+    }
+
+    $today = new DateTimeImmutable('today');
+    $dueDay = 1;
+
+    if (!empty($tenant['move_in_date'])) {
+        $dueDay = (int)(new DateTimeImmutable((string)$tenant['move_in_date']))->format('d');
+    }
+
+    $dueDay = min(max(1, $dueDay), (int)$today->format('t'));
+    $dueDate = $today->format('Y-m-') . str_pad((string)$dueDay, 2, '0', STR_PAD_LEFT);
+
+    return $today->format('Y-m-d') > $dueDate ? 'Overdue' : 'Pending';
+}
+
+function tenantFormat(array $tenant, ?array $unit, ?string $paymentStatus = null): array {
     return [
         'id' => (int)$tenant['tenant_id'],
         'tenantId' => (int)$tenant['tenant_id'],
@@ -29,7 +70,7 @@ function tenantFormat(array $tenant, ?array $unit): array {
         'moveInDate' => $tenant['move_in_date'],
         'moveOutDate' => $tenant['move_out_date'],
         'status' => $tenant['status'],
-        'paymentStatus' => null,
+        'paymentStatus' => $paymentStatus,
         'balance' => 0
     ];
 }
@@ -83,7 +124,11 @@ function getTenantWithUnit(PDO $pdo, int $id): array|false {
         ? ['unit_number' => $row['unit_number']]
         : null;
 
-    return tenantFormat($row, $unit);
+    return tenantFormat(
+        $row,
+        $unit,
+        computePaymentStatus($row, loadPaidUnitIds($pdo))
+    );
 }
 
 try {
@@ -107,6 +152,7 @@ try {
             ORDER BY t.full_name ASC
         ");
 
+        $paidUnitIds = loadPaidUnitIds($pdo);
         $result = [];
 
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -114,7 +160,7 @@ try {
                 ? ['unit_number' => $row['unit_number']]
                 : null;
 
-            $result[] = tenantFormat($row, $unit);
+            $result[] = tenantFormat($row, $unit, computePaymentStatus($row, $paidUnitIds));
         }
 
         tenantRespond(['tenants' => $result]);

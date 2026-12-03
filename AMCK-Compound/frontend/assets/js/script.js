@@ -695,7 +695,7 @@
         '<div class="modal-actions">' +
         (occupied && unit.paymentStatus !== 'Paid' ? '<button type="button" class="btn btn-primary" data-detail="pay">Mark as Paid</button>' : '') +
         (occupied ? '<button type="button" class="btn btn-ghost" data-detail="link">Generate Tenant Link</button>' : '') +
-        '<button type="button" class="btn btn-ghost" data-detail="Share">Share</button>' +
+        '<button type="button" class="btn btn-ghost" data-detail="share">Share</button>' +
         '<button type="button" class="btn btn-ghost" data-close-modal>Close</button></div>'
     });
 
@@ -1205,10 +1205,16 @@
     });
 
     body.querySelector('[data-tenant="delete"]').addEventListener('click', function () {
+      const overdue = tenant.paymentStatus === 'Overdue';
+
       confirmDialog({
-        title: 'Delete Tenant',
-        message: 'Delete <strong>' + esc(tenant.name) + '</strong>? This cannot be undone.',
-        confirmText: 'Delete',
+        title: overdue ? 'Delete Overdue Tenant' : 'Delete Tenant',
+        message: overdue
+          ? '<strong>' + esc(tenant.name) + '</strong> in <strong>Unit ' + esc(tenant.unitNumber) +
+            '</strong> still has an <strong>overdue rent payment</strong>.<br><br>' +
+            'Are you sure you want to delete this tenant? The unpaid balance will no longer be tracked under this unit.'
+          : 'Delete <strong>' + esc(tenant.name) + '</strong>? This cannot be undone.',
+        confirmText: overdue ? 'Delete Anyway' : 'Delete',
         danger: true,
         onConfirm: async function () {
           try {
@@ -1248,22 +1254,16 @@
           : emptyState('No tenants yet', 'Add a tenant and assign them to a unit.');
       }
 
-      list.innerHTML = content + '<button type="button" class="add-row" data-action="add">+ Add Tenant</button>';
+      list.innerHTML = content;
     }
 
     list.addEventListener('click', function (e) {
-      const add = e.target.closest('[data-action="add"]');
-      if (add) {
-        openTenantForm(null, render);
-        return;
-      }
       const row = e.target.closest('.list-row');
       if (row) openTenantDetails(row.dataset.id, render);
     });
 
-    document.getElementById('tenant-search').addEventListener('input', function (e) {
-      state.search = e.target.value;
-      render();
+    document.getElementById('add-tenant').addEventListener('click', function () {
+      openTenantForm(null, render);
     });
 
     render();
