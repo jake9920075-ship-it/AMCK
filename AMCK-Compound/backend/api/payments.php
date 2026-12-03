@@ -1,3 +1,4 @@
+
 <?php
 declare(strict_types=1);
 
@@ -148,7 +149,6 @@ try {
             ], 400);
         }
 
-        // One payment record per unit, associated with its first active tenant.
         $primaryTenant = $tenants[0];
 
         $duplicateStmt = $pdo->prepare("
@@ -217,14 +217,20 @@ try {
 
         $paymentId = (int)$pdo->lastInsertId();
 
-        // Send receipts only after the payment has been saved.
+        // Send receipts after saving the payment.
         $emailsSent = 0;
         $emailsFailed = 0;
+        $emailDetails = [];
 
         foreach ($tenants as $tenant) {
             $email = trim((string)($tenant['email'] ?? ''));
 
             if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $emailsFailed++;
+                $emailDetails[] = [
+                    'tenant' => $tenant['full_name'],
+                    'status' => 'No valid email address'
+                ];
                 continue;
             }
 
@@ -240,12 +246,24 @@ try {
 
                 if ($sent) {
                     $emailsSent++;
+                    $emailDetails[] = [
+                        'tenant' => $tenant['full_name'],
+                        'status' => 'Sent'
+                    ];
                 } else {
                     $emailsFailed++;
+                    $emailDetails[] = [
+                        'tenant' => $tenant['full_name'],
+                        'status' => 'Failed'
+                    ];
                 }
             } catch (Throwable $mailError) {
                 error_log('Receipt email error: ' . $mailError->getMessage());
                 $emailsFailed++;
+                $emailDetails[] = [
+                    'tenant' => $tenant['full_name'],
+                    'status' => 'Failed'
+                ];
             }
         }
 
@@ -265,6 +283,7 @@ try {
             'nextDueDate' => $nextDue,
             'emailsSent' => $emailsSent,
             'emailsFailed' => $emailsFailed,
+            'emailDetails' => $emailDetails,
             'message' => 'Payment recorded successfully.'
         ], 201);
     }
