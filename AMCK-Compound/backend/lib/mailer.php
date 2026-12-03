@@ -34,7 +34,7 @@ function sendMail(
         $mail->Port = $config['port'];
 
         // Temporary debugging
-        $mail->SMTPDebug = 2;
+        $mail->SMTPDebug = 0;
         $mail->Debugoutput = 'error_log';
 
         $mail->CharSet = 'UTF-8';
