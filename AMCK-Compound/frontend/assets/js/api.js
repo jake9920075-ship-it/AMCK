@@ -1,4 +1,3 @@
-
 (function (global) {
   const BASE = (
     (global.AppConfig && global.AppConfig.API_BASE_URL) ||
