@@ -203,13 +203,13 @@
   }
 
  async function markPaid(unitId) {
-  return request('POST', 'payment', { unitId: unitId });
+  return request('POST', 'payments', { unitId: unitId });
 }
 
 async function getPayments(unitId) {
   return (await request(
     'GET',
-    'payment',
+    'payments',
     undefined,
     unitId ? { unitId: unitId } : undefined
   )).payments;
