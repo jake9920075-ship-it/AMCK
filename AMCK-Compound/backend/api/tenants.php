@@ -149,6 +149,7 @@ try {
             SELECT t.*, u.unit_number
             FROM tenants t
             LEFT JOIN units u ON u.unit_id = t.unit_id
+            WHERE t.status = 'Active'
             ORDER BY t.full_name ASC
         ");
 
@@ -388,10 +389,10 @@ try {
             UPDATE tenants
             SET status = 'Moved Out',
                 move_out_date = :move_out_date,
-                moved_out_unit_id = :previous_unit_id,
+                moved_out_unit_id = unit_id,
                 unit_id = NULL
             WHERE tenant_id = :id
-            ");
+        ");
 
         $update->execute([
             'move_out_date' => date('Y-m-d'),
