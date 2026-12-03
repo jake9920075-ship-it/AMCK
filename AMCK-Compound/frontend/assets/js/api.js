@@ -202,18 +202,18 @@
     return request('DELETE', 'tenants', { id: id });
   }
 
-  async function markPaid(unitId) {
-    return request('POST', 'payments', { unitId: unitId });
-  }
+ async function markPaid(unitId) {
+  return request('POST', 'payment', { unitId: unitId });
+}
 
-  async function getPayments(unitId) {
-    return (await request(
-      'GET',
-      'payments',
-      undefined,
-      unitId ? { unitId: unitId } : undefined
-    )).payments;
-  }
+async function getPayments(unitId) {
+  return (await request(
+    'GET',
+    'payment',
+    undefined,
+    unitId ? { unitId: unitId } : undefined
+  )).payments;
+}
 
   async function getStats() {
     return (await request('GET', 'dashboard')).stats;
