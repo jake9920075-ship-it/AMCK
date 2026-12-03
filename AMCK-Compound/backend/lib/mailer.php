@@ -10,9 +10,11 @@ function sendMail(
     $config = require __DIR__ . '/../config/mail.php';
 
     if (empty($config['api_key']) || empty($config['from_email'])) {
-        error_log('AMCK EMAIL ERROR: BREVO_API_KEY or MAIL_FROM is not set');
-        return false;
-    }
+    error_log('AMCK EMAIL ERROR: missing config -> '
+        . 'api_key=' . (empty($config['api_key']) ? 'EMPTY' : 'ok')
+        . ', from_email=' . (empty($config['from_email']) ? 'EMPTY' : 'ok'));
+    return false;
+}
 
     $payload = [
         'sender'      => [
