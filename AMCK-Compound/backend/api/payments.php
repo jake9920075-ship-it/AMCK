@@ -116,17 +116,17 @@ try {
             paymentRespond(['error' => 'Unit not found.'], 404);
         }
 
-        if ($unit['status'] !== 'Occupied') {
+        if (strcasecmp(trim((string)$unit['status']), 'Occupied') !== 0) {
             paymentRespond([
                 'error' => 'Only occupied units can be marked as paid.'
             ], 400);
         }
 
+        // Find every tenant assigned to this unit.
         $tenantStmt = $pdo->prepare("
             SELECT tenant_id, full_name, email, move_in_date
             FROM tenants
             WHERE unit_id = :unit_id
-              AND status = 'Active'
             ORDER BY tenant_id ASC
         ");
         $tenantStmt->execute(['unit_id' => $unitId]);
@@ -134,7 +134,7 @@ try {
 
         if (!$tenants) {
             paymentRespond([
-                'error' => 'No active tenant is assigned to this unit.'
+                'error' => 'No tenant is assigned to this unit. Check the tenant unit_id in the database.'
             ], 400);
         }
 
@@ -216,7 +216,7 @@ try {
 
         $paymentId = (int)$pdo->lastInsertId();
 
-        // Send receipts after saving the payment.
+        // Send a receipt to each assigned tenant with a valid email.
         $emailsSent = 0;
         $emailsFailed = 0;
         $emailDetails = [];
