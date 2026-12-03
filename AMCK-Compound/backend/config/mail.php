@@ -1,9 +1,8 @@
 <?php
+declare(strict_types=1);
+
 return [
-    'host' => 'smtp.gmail.com',
-    'port' => 587,
-    'username' => 'amckcompound@gmail.com',
-    'password' => 'lqofdbzbwaffjrqs',
-    'from_email' => 'amckcompound@gmail.com',
-    'from_name' => 'AMCK Compound'
+    'api_key'    => getenv('BREVO_API_KEY') ?: '',
+    'from_email' => getenv('MAIL_FROM_EMAIL') ?: '',
+    'from_name'  => getenv('MAIL_FROM_NAME') ?: 'AMCK Compound',
 ];
