@@ -381,10 +381,8 @@ try {
             tenantRespond(['error' => 'Tenant not found.'], 404);
         }
 
-        // Payments reference tenants, so retain payment history.
+        // Payments reference tenants, so keep payment history.
         // Mark the tenant as moved out instead of deleting the record.
-        // Update the tenant's status to 'Moved Out' and set the move_out_date to today
-        // Note: This approach ensures that historical data remains intact for reporting and auditing purposes.
         $update = $pdo->prepare("
             UPDATE tenants
             SET status = 'Moved Out',
@@ -396,7 +394,6 @@ try {
 
         $update->execute([
             'move_out_date' => date('Y-m-d'),
-            'previous_unit_id' => $tenant['unit_id'],
             'id' => $id
         ]);
 
