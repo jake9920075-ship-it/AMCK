@@ -1,19 +1,6 @@
 <?php
 declare(strict_types=1);
 
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception;
-
-$autoload = __DIR__ . '/../vendor/autoload.php';
-
-if (is_file($autoload)) {
-    require_once $autoload;
-} else {
-    require_once __DIR__ . '/PHPMailer/src/Exception.php';
-    require_once __DIR__ . '/PHPMailer/src/PHPMailer.php';
-    require_once __DIR__ . '/PHPMailer/src/SMTP.php';
-}
-
 function sendMail(
     string $to,
     string $name,
@@ -22,47 +9,48 @@ function sendMail(
 ): bool {
     $config = require __DIR__ . '/../config/mail.php';
 
-    $mail = new PHPMailer(true);
-
-    try {
-        $mail->isSMTP();
-        $mail->Host = $config['host'];
-        $mail->SMTPAuth = true;
-        $mail->Username = $config['username'];
-        $mail->Password = $config['password'];
-        $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-        $mail->Port = $config['port'];
-
-        // Temporary debugging
-        $mail->SMTPDebug = 0;
-        $mail->Debugoutput = 'error_log';
-
-        $mail->CharSet = 'UTF-8';
-
-        $mail->setFrom(
-            $config['from_email'],
-            $config['from_name']
-        );
-
-        $mail->addAddress($to, $name);
-
-        $mail->isHTML(true);
-        $mail->Subject = $subject;
-        $mail->Body = $html;
-        $mail->AltBody = strip_tags($html);
-
-        $mail->send();
-
-        error_log('AMCK EMAIL SUCCESS: ' . $to);
-
-        return true;
-
-    } catch (Exception $e) {
-        error_log('AMCK EMAIL ERROR: ' . $mail->ErrorInfo);
-        error_log('PHPMailer EXCEPTION: ' . $e->getMessage());
-
+    if (empty($config['api_key']) || empty($config['from_email'])) {
+        error_log('AMCK EMAIL ERROR: BREVO_API_KEY or MAIL_FROM is not set');
         return false;
     }
+
+    $payload = [
+        'sender'      => [
+            'name'  => $config['from_name'],
+            'email' => $config['from_email'],
+        ],
+        'to'          => [['email' => $to, 'name' => $name !== '' ? $name : $to]],
+        'subject'     => $subject,
+        'htmlContent' => $html,
+        'textContent' => strip_tags($html),
+    ];
+
+    $ch = curl_init('https://api.brevo.com/v3/smtp/email');
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT        => 10,
+        CURLOPT_HTTPHEADER     => [
+            'accept: application/json',
+            'content-type: application/json',
+            'api-key: ' . $config['api_key'],
+        ],
+        CURLOPT_POSTFIELDS     => json_encode($payload),
+    ]);
+
+    $response = curl_exec($ch);
+    $status   = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr  = curl_error($ch);
+    curl_close($ch);
+
+    if ($response === false || $status < 200 || $status >= 300) {
+        error_log("AMCK EMAIL ERROR: HTTP $status | $curlErr | " . (string) $response);
+        return false;
+    }
+
+    error_log('AMCK EMAIL SUCCESS: ' . $to);
+    return true;
 }
 
 function sendReceipt(
@@ -73,7 +61,6 @@ function sendReceipt(
     string $dueDate,
     string $nextDue
 ): bool {
-
     $html = '<h2>Payment Receipt</h2>'
         . '<p>Hello ' . htmlspecialchars($name) . ',</p>'
         . '<p>We received your rent payment for <strong>Unit '
@@ -84,10 +71,5 @@ function sendReceipt(
         . 'Next due date: ' . htmlspecialchars($nextDue) . '</p>'
         . '<p>Thank you! - AMCK Compound</p>';
 
-    return sendMail(
-        $to,
-        $name,
-        'Payment Receipt',
-        $html
-    );
+    return sendMail($to, $name, 'Payment Receipt', $html);
 }
