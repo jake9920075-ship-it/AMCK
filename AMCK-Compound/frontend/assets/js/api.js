@@ -201,7 +201,7 @@
     return request('DELETE', 'tenants', { id: id });
   }
 
- async function markPaid(unitId) {
+async function markPaid(unitId) {
   return request('POST', 'payments', { unitId: unitId });
 }
 
