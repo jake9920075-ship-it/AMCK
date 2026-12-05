@@ -1,3 +1,4 @@
+
 <?php
 declare(strict_types=1);
 
@@ -12,10 +13,41 @@ function authRespond(array $data, int $status = 200): void {
     exit;
 }
 
+function getAllowedEmails(string $environmentKey): array {
+    $value = getenv($environmentKey) ?: '';
+
+    $emails = array_filter(array_map(
+        static fn($email) => strtolower(trim($email)),
+        explode(',', $value)
+    ));
+
+    return array_values(array_unique(array_filter(
+        $emails,
+        static fn($email) =>
+            filter_var($email, FILTER_VALIDATE_EMAIL) &&
+            preg_match('/@(gmail\.com|googlemail\.com)$/i', $email)
+    )));
+}
+
+function getEmailRole(string $email): ?string {
+    $admins = getAllowedEmails('AMCK_ADMIN_EMAILS');
+    $viewers = getAllowedEmails('AMCK_VIEWER_EMAILS');
+
+    if (in_array($email, $admins, true)) {
+        return 'admin';
+    }
+
+    if (in_array($email, $viewers, true)) {
+        return 'viewer';
+    }
+
+    return null;
+}
+
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 $action = $_GET['action'] ?? '';
 
-/* Create the OTP table if it does not exist. */
+/* Create OTP table. */
 $pdo->exec("
     CREATE TABLE IF NOT EXISTS admin_login_otps (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -30,44 +62,37 @@ $pdo->exec("
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 ");
 
-/* Check whether the current session is authenticated. */
+/* Check login status. */
 if ($method === 'GET' && ($action === 'status' || $action === '')) {
     authRespond([
         'authenticated' => !empty($_SESSION['amck_authenticated']),
-        'user' => $_SESSION['amck_user'] ?? null
+        'user' => $_SESSION['amck_user'] ?? null,
+        'email' => $_SESSION['amck_email'] ?? null,
+        'role' => $_SESSION['amck_role'] ?? null
     ]);
 }
 
-/* Request a six-digit email PIN. */
+/* Request OTP. */
 if ($method === 'POST' && $action === 'request-otp') {
     $data = readJsonInput();
     $email = strtolower(trim((string)($data['email'] ?? '')));
 
-    $adminEmail = strtolower(trim((string)getenv('AMCK_ADMIN_EMAIL')));
-
-    if (
-        $adminEmail === '' ||
-        !filter_var($adminEmail, FILTER_VALIDATE_EMAIL) ||
-        !preg_match('/@(gmail\.com|googlemail\.com)$/i', $adminEmail)
-    ) {
-        authRespond([
-            'error' => 'The authorized admin Gmail is not configured correctly.'
-        ], 500);
-    }
-
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL) ||
+        !preg_match('/@(gmail\.com|googlemail\.com)$/i', $email)) {
         authRespond(['error' => 'Enter a valid Gmail address.'], 422);
     }
 
-    /* Do not reveal whether an email is the authorized admin address. */
-    if (!hash_equals($adminEmail, $email)) {
+    $role = getEmailRole($email);
+
+    if ($role === null) {
+        // Do not reveal which email addresses are authorized.
         authRespond([
             'success' => true,
-            'message' => 'If this is the authorized admin email, a PIN will be sent.'
+            'message' => 'If your Gmail is approved, a PIN will be sent.'
         ]);
     }
 
-    /* Enforce a 60-second resend cooldown. */
+    /* Enforce 60-second resend cooldown. */
     $cooldown = $pdo->prepare("
         SELECT id
         FROM admin_login_otps
@@ -76,7 +101,8 @@ if ($method === 'POST' && $action === 'request-otp') {
         ORDER BY id DESC
         LIMIT 1
     ");
-    $cooldown->execute([$adminEmail]);
+
+    $cooldown->execute([$email]);
 
     if ($cooldown->fetch()) {
         authRespond([
@@ -87,47 +113,48 @@ if ($method === 'POST' && $action === 'request-otp') {
     $pin = (string)random_int(100000, 999999);
     $pinHash = password_hash($pin, PASSWORD_DEFAULT);
 
-    /* Invalidate any previous unused PIN. */
+    /* Invalidate previous PINs. */
     $invalidate = $pdo->prepare("
         UPDATE admin_login_otps
         SET consumed_at = UTC_TIMESTAMP()
         WHERE email = ?
           AND consumed_at IS NULL
     ");
-    $invalidate->execute([$adminEmail]);
+    $invalidate->execute([$email]);
 
-    /* Save the new PIN hash. The PIN expires in five minutes. */
+    /* Save PIN with five-minute expiration. */
     $insert = $pdo->prepare("
         INSERT INTO admin_login_otps
             (email, code_hash, expires_at, attempts, created_at)
         VALUES
             (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE), 0, UTC_TIMESTAMP())
     ");
-    $insert->execute([$adminEmail, $pinHash]);
+    $insert->execute([$email, $pinHash]);
+
+    $otpId = (int)$pdo->lastInsertId();
 
     $safePin = htmlspecialchars($pin, ENT_QUOTES, 'UTF-8');
 
     $html = '
         <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;color:#333;">
             <h2 style="color:#d94f7b;">AMCK COMPOUND</h2>
-            <h3>Admin Login Verification</h3>
+            <h3>Login Verification</h3>
             <p>Your one-time PIN is:</p>
             <div style="font-size:32px;font-weight:bold;letter-spacing:8px;padding:16px;background:#f7f7f7;text-align:center;">
                 ' . $safePin . '
             </div>
             <p>This PIN expires in <strong>5 minutes</strong>.</p>
             <p>Do not share this PIN with anyone.</p>
-            <p style="font-size:12px;color:#777;">If you did not request this PIN, you can ignore this email.</p>
         </div>
     ';
 
-    if (!sendMail($adminEmail, 'AMCK Admin', 'AMCK Admin Login PIN', $html)) {
+    if (!sendMail($email, 'AMCK User', 'AMCK Login PIN', $html)) {
         $failed = $pdo->prepare("
             UPDATE admin_login_otps
             SET consumed_at = UTC_TIMESTAMP()
             WHERE id = ?
         ");
-        $failed->execute([$pdo->lastInsertId()]);
+        $failed->execute([$otpId]);
 
         authRespond([
             'error' => 'The PIN email could not be sent. Please try again later.'
@@ -136,24 +163,20 @@ if ($method === 'POST' && $action === 'request-otp') {
 
     authRespond([
         'success' => true,
-        'message' => 'A login PIN has been sent to your email.'
+        'message' => 'A login PIN has been sent to your Gmail.'
     ]);
 }
 
-/* Verify the PIN and create the admin session. */
+/* Verify OTP and assign role. */
 if ($method === 'POST' && $action === 'verify-otp') {
     $data = readJsonInput();
 
     $email = strtolower(trim((string)($data['email'] ?? '')));
     $pin = trim((string)($data['pin'] ?? ''));
 
-    $adminEmail = strtolower(trim((string)getenv('AMCK_ADMIN_EMAIL')));
+    $role = getEmailRole($email);
 
-    if (
-        $adminEmail === '' ||
-        !filter_var($adminEmail, FILTER_VALIDATE_EMAIL) ||
-        !hash_equals($adminEmail, $email)
-    ) {
+    if ($role === null) {
         authRespond(['error' => 'Invalid or expired PIN.'], 401);
     }
 
@@ -173,7 +196,8 @@ if ($method === 'POST' && $action === 'verify-otp') {
             LIMIT 1
             FOR UPDATE
         ");
-        $select->execute([$adminEmail]);
+
+        $select->execute([$email]);
         $otp = $select->fetch();
 
         if (
@@ -185,33 +209,40 @@ if ($method === 'POST' && $action === 'verify-otp') {
             authRespond(['error' => 'Invalid or expired PIN.'], 401);
         }
 
-        /* Count every verification attempt. */
-        $attempts = (int)$otp['attempts'] + 1;
-
-        $updateAttempts = $pdo->prepare("
-            UPDATE admin_login_otps
-            SET attempts = ?,
-                consumed_at = CASE WHEN ? >= 5 THEN UTC_TIMESTAMP() ELSE consumed_at END
-            WHERE id = ?
-        ");
-        $updateAttempts->execute([
-            $attempts,
-            $attempts,
-            $otp['id']
-        ]);
-
         if (!password_verify($pin, $otp['code_hash'])) {
+            $attempts = (int)$otp['attempts'] + 1;
+
+            $update = $pdo->prepare("
+                UPDATE admin_login_otps
+                SET attempts = ?,
+                    consumed_at = CASE
+                        WHEN ? >= 5 THEN UTC_TIMESTAMP()
+                        ELSE consumed_at
+                    END
+                WHERE id = ?
+            ");
+
+            $update->execute([
+                $attempts,
+                $attempts,
+                $otp['id']
+            ]);
+
             $pdo->commit();
-            authRespond(['error' => 'Invalid or expired PIN.'], 401);
+
+            authRespond([
+                'error' => 'Invalid or expired PIN.'
+            ], 401);
         }
 
-        /* A correct PIN can only be used once. */
+        /* Consume the correct PIN. */
         $consume = $pdo->prepare("
             UPDATE admin_login_otps
             SET consumed_at = UTC_TIMESTAMP()
             WHERE id = ?
               AND consumed_at IS NULL
         ");
+
         $consume->execute([$otp['id']]);
 
         if ($consume->rowCount() !== 1) {
@@ -224,11 +255,15 @@ if ($method === 'POST' && $action === 'verify-otp') {
         session_regenerate_id(true);
 
         $_SESSION['amck_authenticated'] = true;
-        $_SESSION['amck_user'] = 'Admin';
+        $_SESSION['amck_email'] = $email;
+        $_SESSION['amck_role'] = $role;
+        $_SESSION['amck_user'] = $role === 'admin' ? 'Admin' : 'Viewer';
 
         authRespond([
             'authenticated' => true,
-            'user' => 'Admin'
+            'user' => $_SESSION['amck_user'],
+            'email' => $email,
+            'role' => $role
         ]);
 
     } catch (Throwable $e) {
@@ -244,7 +279,7 @@ if ($method === 'POST' && $action === 'verify-otp') {
     }
 }
 
-/* Log out the admin. */
+/* Logout. */
 if ($method === 'POST' && $action === 'logout') {
     $_SESSION = [];
 
