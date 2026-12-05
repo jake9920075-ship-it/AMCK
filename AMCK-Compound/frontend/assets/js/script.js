@@ -207,44 +207,184 @@
     });
   }
 
-  function renderGate() {
-    document.body.classList.add('locked');
-    const gate = document.createElement('div');
-    gate.className = 'gate';
-    gate.innerHTML =
-      '<form class="gate-card" id="gate-form">' +
+ 
+function renderGate() {
+  document.body.classList.add('locked');
+
+  const gate = document.createElement('div');
+  gate.className = 'gate';
+
+  gate.innerHTML =
+    '<form class="gate-card" id="gate-form">' +
       '<div class="gate-icon"></div>' +
       '<h1>AMCK Compound</h1>' +
       '<p class="muted">Apartment Management System</p>' +
-      '<label for="gate-password">Password</label>' +
-      '<input id="gate-password" type="password" autocomplete="current-password" placeholder="Enter password" required>' +
-      '<p class="gate-error" id="gate-error" role="alert" hidden>Incorrect password. Please try again.</p>' +
-      '<button class="btn btn-primary btn-block" type="submit">Enter</button>' +
-      '</form>';
-    document.body.appendChild(gate);
 
-    const input = gate.querySelector('#gate-password');
-    const errBox = gate.querySelector('#gate-error');
-    input.focus();
+      '<div id="email-step">' +
+        '<label for="gate-email">Admin Gmail</label>' +
+        '<input id="gate-email" type="email" autocomplete="email" placeholder="Enter your Gmail address" required>' +
+        '<button class="btn btn-primary btn-block" id="send-pin" type="button">Send PIN</button>' +
+      '</div>' +
 
-    bindForm(gate.querySelector('#gate-form'), async function () {
-      errBox.hidden = true;
-      try {
-        const ok = await Api.login(input.value);
-        if (ok) {
-          window.location.href = 'index.html';
-        } else {
-          errBox.textContent = 'Incorrect password. Please try again.';
-          errBox.hidden = false;
-          input.select();
-        }
-      } catch (error) {
-        errBox.textContent = error.message || 'Incorrect password. Please try again.';
-        errBox.hidden = false;
-        input.select();
-      }
-    });
+      '<div id="pin-step" hidden>' +
+        '<p class="muted">Enter the six-digit PIN sent to your Gmail.</p>' +
+        '<label for="gate-pin">Verification PIN</label>' +
+        '<input id="gate-pin" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" placeholder="Enter 6-digit PIN" required>' +
+        '<button class="btn btn-primary btn-block" type="submit">Verify & Login</button>' +
+        '<button class="btn btn-block" id="resend-pin" type="button">Resend PIN</button>' +
+        '<button class="btn btn-block" id="change-email" type="button">Change Gmail</button>' +
+      '</div>' +
+
+      '<p class="gate-error" id="gate-error" role="alert" hidden></p>' +
+      '<p class="muted" id="gate-message" role="status"></p>' +
+    '</form>';
+
+  document.body.appendChild(gate);
+
+  const form = gate.querySelector('#gate-form');
+  const emailInput = gate.querySelector('#gate-email');
+  const pinInput = gate.querySelector('#gate-pin');
+  const emailStep = gate.querySelector('#email-step');
+  const pinStep = gate.querySelector('#pin-step');
+  const sendButton = gate.querySelector('#send-pin');
+  const resendButton = gate.querySelector('#resend-pin');
+  const changeButton = gate.querySelector('#change-email');
+  const errorBox = gate.querySelector('#gate-error');
+  const messageBox = gate.querySelector('#gate-message');
+
+  let currentEmail = '';
+  let resendTimer = null;
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+    messageBox.textContent = '';
   }
+
+  function showMessage(message) {
+    messageBox.textContent = message;
+    errorBox.hidden = true;
+  }
+
+  function startCooldown(seconds) {
+    let remaining = seconds;
+
+    resendButton.disabled = true;
+    resendButton.textContent = 'Resend PIN (' + remaining + 's)';
+
+    clearInterval(resendTimer);
+
+    resendTimer = setInterval(function () {
+      remaining--;
+
+      if (remaining <= 0) {
+        clearInterval(resendTimer);
+        resendButton.disabled = false;
+        resendButton.textContent = 'Resend PIN';
+      } else {
+        resendButton.textContent = 'Resend PIN (' + remaining + 's)';
+      }
+    }, 1000);
+  }
+
+  async function sendPin() {
+    const email = emailInput.value.trim().toLowerCase();
+
+    if (!email) {
+      showError('Please enter your Gmail address.');
+      emailInput.focus();
+      return;
+    }
+
+    if (!/^[^\s@]+@(gmail\.com|googlemail\.com)$/i.test(email)) {
+      showError('Please enter a valid Gmail address.');
+      emailInput.focus();
+      return;
+    }
+
+    sendButton.disabled = true;
+    resendButton.disabled = true;
+    showMessage('Sending PIN...');
+
+    try {
+      const result = await Api.requestOtp(email);
+
+      currentEmail = email;
+      emailStep.hidden = true;
+      pinStep.hidden = false;
+
+      showMessage(result.message || 'Check your Gmail for the PIN.');
+      startCooldown(60);
+      pinInput.focus();
+
+    } catch (error) {
+      showError(error.message || 'Unable to send PIN.');
+      sendButton.disabled = false;
+    }
+  }
+
+  sendButton.addEventListener('click', sendPin);
+
+  resendButton.addEventListener('click', async function () {
+    resendButton.disabled = true;
+    showMessage('Requesting another PIN...');
+
+    try {
+      const result = await Api.requestOtp(currentEmail);
+      showMessage(result.message || 'A new PIN has been sent.');
+      startCooldown(60);
+      pinInput.value = '';
+      pinInput.focus();
+    } catch (error) {
+      showError(error.message || 'Unable to resend PIN.');
+      if (error.status === 429) {
+        startCooldown(60);
+      } else {
+        resendButton.disabled = false;
+      }
+    }
+  });
+
+  changeButton.addEventListener('click', function () {
+    clearInterval(resendTimer);
+    pinStep.hidden = true;
+    emailStep.hidden = false;
+    pinInput.value = '';
+    sendButton.disabled = false;
+    resendButton.disabled = false;
+    showMessage('');
+    errorBox.hidden = true;
+    emailInput.focus();
+  });
+
+  form.addEventListener('submit', async function (event) {
+    event.preventDefault();
+
+    const pin = pinInput.value.trim();
+
+    if (!/^\d{6}$/.test(pin)) {
+      showError('Enter the six-digit PIN.');
+      pinInput.focus();
+      return;
+    }
+
+    const verifyButton = form.querySelector('button[type="submit"]');
+    verifyButton.disabled = true;
+    showMessage('Verifying PIN...');
+
+    try {
+      await Api.verifyOtp(currentEmail, pin);
+      window.location.href = 'index.html';
+    } catch (error) {
+      showError(error.message || 'Invalid or expired PIN.');
+      pinInput.select();
+    } finally {
+      verifyButton.disabled = false;
+    }
+  });
+
+  emailInput.focus();
+}
 
   function paymentsTable(payments) {
     return (
