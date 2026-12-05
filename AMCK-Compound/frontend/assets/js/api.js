@@ -87,16 +87,23 @@
     return toISO(target);
   }
 
-  async function login(password) {
-    await request(
-      'POST',
-      'auth',
-      { password: password },
-      { action: 'login' }
-    );
-    return true;
-  }
+  async function requestOtp(email) {
+  return request(
+    'POST',
+    'auth',
+    { email: email },
+    { action: 'request-otp' }
+  );
+}
 
+async function verifyOtp(email, pin) {
+  return request(
+    'POST',
+    'auth',
+    { email: email, pin: pin },
+    { action: 'verify-otp' }
+  );
+}
   async function logout() {
     await request('POST', 'auth', {}, { action: 'logout' });
   }
