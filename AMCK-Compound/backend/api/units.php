@@ -8,6 +8,10 @@ header('Content-Type: application/json; charset=utf-8');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+/* Only admins can create, update, or delete units. */
+if ($method !== 'GET') {
+    requireAdmin();
+}
 function respond(array $data, int $status = 200): void {
     http_response_code($status);
     echo json_encode($data);
