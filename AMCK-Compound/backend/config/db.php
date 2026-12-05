@@ -130,12 +130,29 @@ function readJsonInput(): array {
 }
 
 /* AUTHENTICATION */
+
+/* AUTHENTICATION */
 function requireAuth(): void {
     if (empty($_SESSION['amck_authenticated'])) {
         http_response_code(401);
 
         echo json_encode([
             'error' => 'Unauthorized. Please log in first.'
+        ]);
+
+        exit;
+    }
+}
+
+/* ADMIN PERMISSION */
+function requireAdmin(): void {
+    requireAuth();
+
+    if (($_SESSION['amck_role'] ?? '') !== 'admin') {
+        http_response_code(403);
+
+        echo json_encode([
+            'error' => 'Access denied. Administrator permission required.'
         ]);
 
         exit;
