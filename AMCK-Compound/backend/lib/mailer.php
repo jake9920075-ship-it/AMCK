@@ -95,7 +95,7 @@ function sendTenantProfileLink(
         <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;color:#333;">
             <h2 style="color:#d94f7b;">AMCK COMPOUND</h2>
 
-            <h3>Your Tenant Profile Is Ready</h3>
+            <h3>https://maps.app.goo.gl/kW2jzReWL1cGPWFx9</h3>
 
             <p>Hello ' . $safeName . ',</p>
 
@@ -103,7 +103,7 @@ function sendTenantProfileLink(
             <strong>Unit ' . $safeUnit . '</strong>
             is available.</p>
 
-            <p>Click the button below to view your tenant profile and payment history.</p>
+            <p>427 Hera Drive, Olympia Park Subdivision, Brgy. Labas, City of Sta. Rosa, Laguna</p>
 
             <p style="margin:30px 0;">
                 <a href="' . $safeLink . '"
