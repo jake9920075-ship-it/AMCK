@@ -9,6 +9,10 @@ header('Content-Type: application/json; charset=utf-8');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+/* Only administrators can add, edit, or remove tenants. */
+if ($method !== 'GET') {
+    requireAdmin();
+}
 function tenantRespond(array $data, int $status = 200): void {
     http_response_code($status);
     echo json_encode($data);
