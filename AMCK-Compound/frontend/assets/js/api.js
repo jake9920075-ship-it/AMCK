@@ -439,4 +439,5 @@ async function getPayments(unitId) {
     getTenantHistory,
     createShareLink,
     getPublicUnit
-};
+  };
+})(globalThis);
