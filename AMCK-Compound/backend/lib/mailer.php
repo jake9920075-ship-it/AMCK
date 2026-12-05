@@ -1,3 +1,4 @@
+
 <?php
 declare(strict_types=1);
 
@@ -78,41 +79,48 @@ function sendMail(
     return true;
 }
 
-function sendReceipt(
+/**
+ * Send the tenant profile link after successful rent payment.
+ */
+function sendTenantProfileLink(
     string $to,
     string $name,
     string $unitNumber,
-    float $amount,
-    string $dueDate,
-    string $nextDue
+    string $profileLink
 ): bool {
     $safeName = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
     $safeUnit = htmlspecialchars($unitNumber, ENT_QUOTES, 'UTF-8');
-    $safeDue  = htmlspecialchars($dueDate, ENT_QUOTES, 'UTF-8');
-    $safeNext = htmlspecialchars($nextDue, ENT_QUOTES, 'UTF-8');
+    $safeLink = htmlspecialchars($profileLink, ENT_QUOTES, 'UTF-8');
 
     $html = '
-        <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:20px;">
+        <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;color:#333;">
             <h2 style="color:#d94f7b;">AMCK COMPOUND</h2>
-            <h3>Payment Receipt</h3>
+
+            <h3>Your Tenant Profile Is Ready</h3>
 
             <p>Hello ' . $safeName . ',</p>
 
-            <p>We received your rent payment for
-            <strong>Unit ' . $safeUnit . '</strong>.</p>
+            <p>Your tenant profile for
+            <strong>Unit ' . $safeUnit . '</strong>
+            is available.</p>
 
-            <p>
-                <strong>Amount Paid:</strong> PHP ' .
-                number_format($amount, 2) . '<br>
-                <strong>Covered Due Date:</strong> ' . $safeDue . '<br>
-                <strong>Next Due Date:</strong> ' . $safeNext . '
+            <p>Click the button below to view your tenant profile and payment history.</p>
+
+            <p style="margin:30px 0;">
+                <a href="' . $safeLink . '"
+                   style="display:inline-block;background:#d94f7b;color:#ffffff;text-decoration:none;padding:13px 22px;border-radius:6px;font-weight:bold;">
+                    View Tenant Profile
+                </a>
             </p>
 
-            <p>Thank you for your payment!</p>
+            <p style="font-size:13px;color:#777;">
+                Please keep this link private and do not share it with others.
+            </p>
 
             <hr>
-            <p style="color:#777;font-size:12px;">
-                AMCK Compound - Automated Payment Receipt
+
+            <p style="font-size:12px;color:#777;">
+                AMCK Compound - Tenant Portal
             </p>
         </div>
     ';
@@ -120,7 +128,7 @@ function sendReceipt(
     return sendMail(
         $to,
         $name,
-        'AMCK Compound - Payment Receipt',
+        'AMCK Compound - Your Tenant Profile',
         $html
     );
 }
