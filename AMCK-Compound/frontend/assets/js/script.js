@@ -221,7 +221,7 @@ function renderGate() {
       '<p class="muted">Apartment Management System</p>' +
 
       '<div id="email-step">' +
-        '<label for="gate-email">Admin Gmail</label>' +
+        '<label for="gate-email">Enter your Email account</label>' +
         '<input id="gate-email" type="email" autocomplete="email" placeholder="Enter your Gmail address" required>' +
         '<button class="btn btn-primary btn-block" id="send-pin" type="button">Send PIN</button>' +
       '</div>' +
