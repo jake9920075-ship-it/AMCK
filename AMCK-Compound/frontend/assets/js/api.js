@@ -410,7 +410,8 @@ async function getPayments(unitId) {
     parseISO,
     todayISO,
     nextDueAfter,
-    login,
+    requestOtp,
+    verifyOtp,
     logout,
     checkAuth,
     getUnits,
@@ -437,6 +438,5 @@ async function getPayments(unitId) {
     deleteUnitPhotos,
     getTenantHistory,
     createShareLink,
-    getPublicUnit,
-  };
-})(globalThis);
+    getPublicUnit
+};
