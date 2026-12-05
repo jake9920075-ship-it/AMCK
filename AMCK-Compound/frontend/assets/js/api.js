@@ -202,7 +202,39 @@
   }
 
 async function markPaid(unitId) {
-  return request('POST', 'payments', { unitId: unitId });
+  // Record payment first.
+  const paymentResult = await request(
+    'POST',
+    'payments',
+    { unitId: unitId }
+  );
+
+  // Generate the profile link after payment is saved.
+  try {
+    const profileLink = await generateProfileLink(unitId);
+
+    // Email the generated link to the tenant.
+    const emailResult = await request(
+      'POST',
+      'tenant-profile-email',
+      {
+        unitId: unitId,
+        profileLink: profileLink
+      }
+    );
+
+    paymentResult.profileEmail = emailResult;
+
+  } catch (error) {
+    console.error('Tenant profile email error:', error);
+
+    paymentResult.profileEmail = {
+      success: false,
+      message: 'Payment was saved, but the profile link email could not be sent.'
+    };
+  }
+
+  return paymentResult;
 }
 
 async function getPayments(unitId) {
