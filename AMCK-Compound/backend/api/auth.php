@@ -253,10 +253,14 @@ if ($method === 'POST' && $action === 'verify-otp') {
 
         session_regenerate_id(true);
 
-        $_SESSION['amck_authenticated'] = true;
-        $_SESSION['amck_email'] = $email;
-        $_SESSION['amck_role'] = $role;
-        $_SESSION['amck_user'] = $role === 'admin' ? 'Admin' : 'Viewer';
+    /* Keep the authenticated session for 30 days. */
+    $sessionLifetime = 60 * 60 * 24 * 30;
+
+    $_SESSION['amck_authenticated'] = true;
+    $_SESSION['amck_email'] = $email;
+    $_SESSION['amck_role'] = $role;
+    $_SESSION['amck_user'] = $role === 'admin' ? 'Admin' : 'Viewer';
+    $_SESSION['amck_expires_at'] = time() + $sessionLifetime;
 
         authRespond([
             'authenticated' => true,
