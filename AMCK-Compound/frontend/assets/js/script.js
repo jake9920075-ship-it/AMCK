@@ -1403,10 +1403,14 @@ function renderGate() {
     });
 
     document.getElementById('add-tenant').addEventListener('click', function () {
-      openTenantForm(null, render);
-    });
-
+    openTenantForm(null, render);
+});
+    document.getElementById('tenant-search').addEventListener('input', function (e) {
+    state.search = e.target.value;
     render();
+});
+
+render();
   }
 
   async function openRentForm(unitId, done) {
