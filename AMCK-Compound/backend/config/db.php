@@ -1,10 +1,15 @@
 <?php
 declare(strict_types=1);
 
-/* SESSION */
+/* SESSION - 30 DAYS */
+$sessionLifetime = 60 * 60 * 24 * 30; // 30 days
+
 if (session_status() === PHP_SESSION_NONE) {
+    // Keep the server-side session available for 30 days.
+    ini_set('session.gc_maxlifetime', (string)$sessionLifetime);
+
     session_set_cookie_params([
-        'lifetime' => 0,
+        'lifetime' => $sessionLifetime,
         'path' => '/',
         'secure' => true,
         'httponly' => true,
@@ -13,6 +18,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
     session_start();
 }
+
 
 /* CORS */
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
