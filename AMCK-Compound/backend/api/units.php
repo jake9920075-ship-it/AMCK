@@ -112,7 +112,8 @@ function hydrateUnit(
     $status = strtolower(trim((string)$unit['status']));
     $rent = (float)$unit['monthly_rent'];
 
-    $dueDay = 1;
+    // The rent due day belongs to the unit, not the tenant move-in date.
+    $dueDay = max(1, min(31, (int)($unit['due_day'] ?? 1)));
     $dueDate = null;
     $lastPaidOn = $payment['last_paid_on'] ?? null;
     $cyclesDue = 0;
@@ -122,14 +123,6 @@ function hydrateUnit(
     $isOccupied = $status === 'occupied' && !empty($tenants);
 
     if ($isOccupied) {
-        if (!empty($tenants[0]['moveInDate'])) {
-            $moveIn = new DateTimeImmutable(
-                (string)$tenants[0]['moveInDate']
-            );
-
-            $dueDay = (int)$moveIn->format('d');
-        }
-
         $today = new DateTimeImmutable('today');
         $currentMonth = $today->modify('first day of this month');
 
@@ -310,6 +303,7 @@ if ($method === 'POST') {
             has_bathroom,
             has_laundry_area,
             monthly_rent,
+            due_day,
             status,
             description
         ) VALUES (
@@ -320,6 +314,7 @@ if ($method === 'POST') {
             :bathroom,
             :laundry,
             :rent,
+            1,
             :status,
             :description
         )
@@ -383,22 +378,47 @@ if ($method === 'PUT' || $method === 'PATCH') {
         ]);
     }
 
-    /* Update rent */
+    /* Update rent amount and monthly due day */
     elseif ($action === 'rent') {
-        $rent = (float)($data['rent'] ?? $unit['monthly_rent']);
+        $rentRaw = $data['rent'] ?? $unit['monthly_rent'];
+        $rent = filter_var($rentRaw, FILTER_VALIDATE_FLOAT);
 
-        if (!is_finite($rent) || $rent < 0) {
+        if ($rent === false || !is_finite((float)$rent) || (float)$rent < 0) {
             respond(['error' => 'Enter a valid rent amount.'], 400);
+        }
+
+        $storedDueDay = max(1, min(31, (int)($unit['due_day'] ?? 1)));
+        $hasDueDay = array_key_exists('dueDay', $data);
+        $dueDay = $hasDueDay ? (int)$data['dueDay'] : $storedDueDay;
+
+        // The UI sends both fields. Detect which one the user actually changed:
+        // a changed dueDay wins; otherwise a changed dueDate supplies the day.
+        $dueDateInput = trim((string)($data['dueDate'] ?? ''));
+        if ($dueDateInput !== '') {
+            $parsedDueDate = DateTimeImmutable::createFromFormat('!Y-m-d', $dueDateInput);
+            if (!$parsedDueDate || $parsedDueDate->format('Y-m-d') !== $dueDateInput) {
+                respond(['error' => 'Enter a valid next due date.'], 400);
+            }
+
+            if (!$hasDueDay || $dueDay === $storedDueDay) {
+                $dueDay = (int)$parsedDueDate->format('d');
+            }
+        }
+
+        if ($dueDay < 1 || $dueDay > 31) {
+            respond(['error' => 'Due day must be a number from 1 to 31.'], 400);
         }
 
         $stmt = $pdo->prepare("
             UPDATE units
-            SET monthly_rent = :rent
+            SET monthly_rent = :rent,
+                due_day = :due_day
             WHERE unit_id = :id
         ");
 
         $stmt->execute([
-            'rent' => round($rent, 2),
+            'rent' => round((float)$rent, 2),
+            'due_day' => $dueDay,
             'id' => $id
         ]);
     }
