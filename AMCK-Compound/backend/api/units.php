@@ -42,7 +42,7 @@ function yesNoValue(mixed $value): int {
 function loadTenantsGrouped(PDO $pdo): array {
     $stmt = $pdo->query("
         SELECT tenant_id, unit_id, full_name, phone, email,
-               move_in_date, monthly_rent, due_day
+               move_in_date, monthly_rent, due_day, status
         FROM tenants
         ORDER BY full_name ASC
     ");
@@ -54,7 +54,7 @@ function loadTenantsGrouped(PDO $pdo): array {
             continue;
         }
 
-        $grouped[$tenant['unit_id']][] = [
+        $grouped[(int)$tenant['unit_id']][] = [
             'id' => (int)$tenant['tenant_id'],
             'unitId' => (int)$tenant['unit_id'],
             'name' => $tenant['full_name'],
@@ -62,7 +62,9 @@ function loadTenantsGrouped(PDO $pdo): array {
             'email' => $tenant['email'],
             'moveInDate' => $tenant['move_in_date'],
             'rent' => (float)$tenant['monthly_rent'],
-            'dueDay' => (int)$tenant['due_day']
+            'monthlyRent' => (float)$tenant['monthly_rent'],
+            'dueDay' => (int)$tenant['due_day'],
+            'status' => $tenant['status']
         ];
     }
 
@@ -110,49 +112,55 @@ function hydrateUnit(
 
     $lastPaidOn = $payment['last_paid_on'] ?? null;
 
-    $rent = 0;
-    $balance = 0;
+    $rent = 0.0;
+    $balance = 0.0;
     $cyclesDue = 0;
     $dueDate = null;
     $paymentStatus = null;
 
-    foreach ($tenants as $tenant) {
-        $rent += (float)($tenant['rent'] ?? 0);
+    $activeTenants = array_values(array_filter(
+        $tenants,
+        static fn(array $tenant): bool =>
+            strtolower((string)($tenant['status'] ?? '')) === 'active'
+    ));
+
+    foreach ($activeTenants as $tenant) {
+        $rent += (float)($tenant['monthlyRent'] ?? 0);
     }
 
-    $isOccupied = $status === 'occupied' && !empty($tenants);
+    $isOccupied = $status === 'occupied' && !empty($activeTenants);
 
     if ($isOccupied) {
+        $today = new DateTimeImmutable('today');
         $statuses = [];
+        $dueDates = [];
 
-        foreach ($tenants as $tenant) {
+        foreach ($activeTenants as $tenant) {
             $dueDay = max(1, min(31, (int)($tenant['dueDay'] ?? 1)));
 
-            $today = new DateTimeImmutable('today');
             $month = $today->modify('first day of this month');
+            $actualDueDay = min($dueDay, (int)$month->format('t'));
 
             $due = $month->setDate(
                 (int)$month->format('Y'),
                 (int)$month->format('m'),
-                min($dueDay, (int)$month->format('t'))
+                $actualDueDay
             );
 
-            $paidStmt = null;
+            $dueDates[] = $due->format('Y-m-d');
 
-            // Payment status is calculated separately by tenant.
-            // The detailed dashboard/payment APIs handle the actual
-            // tenant-specific payment state.
             $statuses[] = $today > $due ? 'Overdue' : 'Due';
 
-            $balance += (float)($tenant['rent'] ?? 0);
+            $balance += (float)($tenant['monthlyRent'] ?? 0);
             $cyclesDue++;
         }
 
-        if (in_array('Overdue', $statuses, true)) {
-            $paymentStatus = 'Overdue';
-        } else {
-            $paymentStatus = 'Due';
-        }
+        sort($dueDates);
+        $dueDate = $dueDates[0] ?? null;
+
+        $paymentStatus = in_array('Overdue', $statuses, true)
+            ? 'Overdue'
+            : 'Due';
     }
 
     return [
@@ -165,7 +173,7 @@ function hydrateUnit(
 
         'notes' => $unit['description'] ?? '',
 
-        'rent' => $rent,
+        'rent' => round($rent, 2),
         'dueDay' => null,
         'occupancy' => $status,
 
@@ -175,7 +183,7 @@ function hydrateUnit(
         'tenants' => $tenants,
 
         'cyclesDue' => $cyclesDue,
-        'balance' => $balance,
+        'balance' => round($balance, 2),
         'paymentStatus' => $paymentStatus,
 
         'numberOfStories' => (int)$unit['number_of_stories'],
@@ -186,7 +194,7 @@ function hydrateUnit(
         'hasLaundryArea' => (bool)$unit['has_laundry_area'],
 
         'status' => $unit['status'],
-        'monthlyRent' => $rent,
+        'monthlyRent' => round($rent, 2),
         'description' => $unit['description'] ?? ''
     ];
 }
@@ -470,7 +478,7 @@ if ($method === 'DELETE') {
     } elseif (!empty($_GET['id'])) {
         $ids = [(int)$_GET['id']];
     } elseif (!empty($data['id'])) {
-        $ids = [(int)$data['id'];
+        $ids = [(int)$data['id']];
     }
 
     if (empty($ids)) {
