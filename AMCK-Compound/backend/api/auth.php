@@ -29,24 +29,23 @@ function getAllowedEmails(string $environmentKey): array {
 }
 
 function getEmailRole(string $email): ?string {
-    $admins = getAllowedEmails('AMCK_ADMIN_EMAILS');
-    $viewers = getAllowedEmails('AMCK_VIEWER_EMAILS');
-
-    if (in_array($email, $admins, true)) {
+    if (in_array($email, getAllowedEmails('AMCK_ADMIN_EMAILS'), true)) {
         return 'admin';
     }
 
-    if (in_array($email, $viewers, true)) {
+    if (in_array($email, getAllowedEmails('AMCK_VIEWER_EMAILS'), true)) {
         return 'viewer';
     }
 
     return null;
 }
 
-$method = $_SERVER['REQUEST_METHOD'] ?? '';
-$action = $_GET['action'] ?? '';
+/*
+|--------------------------------------------------------------------------
+| CREATE OTP TABLE
+|--------------------------------------------------------------------------
+*/
 
-/* Create OTP table. */
 $pdo->exec("
     CREATE TABLE IF NOT EXISTS admin_login_otps (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -61,7 +60,15 @@ $pdo->exec("
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 ");
 
-/* Check login status. */
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+$action = $_GET['action'] ?? '';
+
+/*
+|--------------------------------------------------------------------------
+| LOGIN STATUS
+|--------------------------------------------------------------------------
+*/
+
 if ($method === 'GET' && ($action === 'status' || $action === '')) {
     authRespond([
         'authenticated' => !empty($_SESSION['amck_authenticated']),
@@ -71,27 +78,32 @@ if ($method === 'GET' && ($action === 'status' || $action === '')) {
     ]);
 }
 
-/* Request OTP. */
+/*
+|--------------------------------------------------------------------------
+| REQUEST OTP
+|--------------------------------------------------------------------------
+*/
+
 if ($method === 'POST' && $action === 'request-otp') {
     $data = readJsonInput();
     $email = strtolower(trim((string)($data['email'] ?? '')));
 
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL) ||
-        !preg_match('/@(gmail\.com|googlemail\.com)$/i', $email)) {
+    if (
+        !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+        !preg_match('/@(gmail\.com|googlemail\.com)$/i', $email)
+    ) {
         authRespond(['error' => 'Enter a valid Gmail address.'], 422);
     }
 
     $role = getEmailRole($email);
 
     if ($role === null) {
-        // Do not reveal which email addresses are authorized.
         authRespond([
             'success' => true,
             'message' => 'If your Gmail is approved, a PIN will be sent.'
         ]);
     }
 
-    /* Enforce 60-second resend cooldown. */
     $cooldown = $pdo->prepare("
         SELECT id
         FROM admin_login_otps
@@ -112,26 +124,25 @@ if ($method === 'POST' && $action === 'request-otp') {
     $pin = (string)random_int(100000, 999999);
     $pinHash = password_hash($pin, PASSWORD_DEFAULT);
 
-    /* Invalidate previous PINs. */
     $invalidate = $pdo->prepare("
         UPDATE admin_login_otps
         SET consumed_at = UTC_TIMESTAMP()
         WHERE email = ?
           AND consumed_at IS NULL
     ");
+
     $invalidate->execute([$email]);
 
-    /* Save PIN with five-minute expiration. */
     $insert = $pdo->prepare("
         INSERT INTO admin_login_otps
             (email, code_hash, expires_at, attempts, created_at)
         VALUES
             (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE), 0, UTC_TIMESTAMP())
     ");
+
     $insert->execute([$email, $pinHash]);
 
     $otpId = (int)$pdo->lastInsertId();
-
     $safePin = htmlspecialchars($pin, ENT_QUOTES, 'UTF-8');
 
     $html = '
@@ -153,6 +164,7 @@ if ($method === 'POST' && $action === 'request-otp') {
             SET consumed_at = UTC_TIMESTAMP()
             WHERE id = ?
         ");
+
         $failed->execute([$otpId]);
 
         authRespond([
@@ -166,7 +178,12 @@ if ($method === 'POST' && $action === 'request-otp') {
     ]);
 }
 
-/* Verify OTP and assign role. */
+/*
+|--------------------------------------------------------------------------
+| VERIFY OTP
+|--------------------------------------------------------------------------
+*/
+
 if ($method === 'POST' && $action === 'verify-otp') {
     $data = readJsonInput();
 
@@ -229,12 +246,9 @@ if ($method === 'POST' && $action === 'verify-otp') {
 
             $pdo->commit();
 
-            authRespond([
-                'error' => 'Invalid or expired PIN.'
-            ], 401);
+            authRespond(['error' => 'Invalid or expired PIN.'], 401);
         }
 
-        /* Consume the correct PIN. */
         $consume = $pdo->prepare("
             UPDATE admin_login_otps
             SET consumed_at = UTC_TIMESTAMP()
@@ -251,20 +265,31 @@ if ($method === 'POST' && $action === 'verify-otp') {
 
         $pdo->commit();
 
-        session_regenerate_id(true);
+        /*
+         * Regenerate the session ID after successful OTP verification.
+         */
+        if (!session_regenerate_id(true)) {
+            throw new RuntimeException('Unable to regenerate session ID.');
+        }
 
-    /* Keep the authenticated session for 30 days. */
-    $sessionLifetime = 60 * 60 * 24 * 30;
+        $sessionLifetime = 60 * 60 * 24 * 30;
 
-    $_SESSION['amck_authenticated'] = true;
-    $_SESSION['amck_email'] = $email;
-    $_SESSION['amck_role'] = $role;
-    $_SESSION['amck_user'] = $role === 'admin' ? 'Admin' : 'Viewer';
-    $_SESSION['amck_expires_at'] = time() + $sessionLifetime;
+        $_SESSION['amck_authenticated'] = true;
+        $_SESSION['amck_email'] = $email;
+        $_SESSION['amck_role'] = $role;
+        $_SESSION['amck_user'] = $role === 'admin' ? 'Admin' : 'Viewer';
+        $_SESSION['amck_expires_at'] = time() + $sessionLifetime;
+
+        /*
+         * Explicitly save the session before responding.
+         */
+        if (!session_write_close()) {
+            throw new RuntimeException('Unable to save authenticated session.');
+        }
 
         authRespond([
             'authenticated' => true,
-            'user' => $_SESSION['amck_user'],
+            'user' => $role === 'admin' ? 'Admin' : 'Viewer',
             'email' => $email,
             'role' => $role
         ]);
@@ -282,7 +307,12 @@ if ($method === 'POST' && $action === 'verify-otp') {
     }
 }
 
-/* Logout. */
+/*
+|--------------------------------------------------------------------------
+| LOGOUT
+|--------------------------------------------------------------------------
+*/
+
 if ($method === 'POST' && $action === 'logout') {
     $_SESSION = [];
 
@@ -292,11 +322,13 @@ if ($method === 'POST' && $action === 'logout') {
         setcookie(
             session_name(),
             '',
-            time() - 42000,
-            $params['path'],
-            $params['domain'],
-            $params['secure'],
-            $params['httponly']
+            [
+                'expires' => time() - 42000,
+                'path' => $params['path'],
+                'secure' => $params['secure'],
+                'httponly' => $params['httponly'],
+                'samesite' => $params['samesite'] ?? 'None'
+            ]
         );
     }
 
