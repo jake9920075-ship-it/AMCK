@@ -6,12 +6,12 @@ requireAuth();
 
 header('Content-Type: application/json; charset=utf-8');
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
 
-/* Only admins can create, update, or delete units. */
 if ($method !== 'GET') {
     requireAdmin();
 }
+
 function respond(array $data, int $status = 200): void {
     http_response_code($status);
     echo json_encode($data);
@@ -31,9 +31,18 @@ function validNumber(mixed $value): int {
     return max(0, (int)$value);
 }
 
+function yesNoValue(mixed $value): int {
+    return in_array(
+        strtolower(trim((string)$value)),
+        ['1', 'yes', 'true', 'on'],
+        true
+    ) ? 1 : 0;
+}
+
 function loadTenantsGrouped(PDO $pdo): array {
     $stmt = $pdo->query("
-        SELECT tenant_id, unit_id, full_name, phone, email, move_in_date
+        SELECT tenant_id, unit_id, full_name, phone, email,
+               move_in_date, monthly_rent, due_day
         FROM tenants
         ORDER BY full_name ASC
     ");
@@ -51,7 +60,9 @@ function loadTenantsGrouped(PDO $pdo): array {
             'name' => $tenant['full_name'],
             'mobile' => $tenant['phone'],
             'email' => $tenant['email'],
-            'moveInDate' => $tenant['move_in_date']
+            'moveInDate' => $tenant['move_in_date'],
+            'rent' => (float)$tenant['monthly_rent'],
+            'dueDay' => (int)$tenant['due_day']
         ];
     }
 
@@ -62,11 +73,8 @@ function loadUnitPaymentSummary(PDO $pdo, int $unitId): array {
     $stmt = $pdo->prepare("
         SELECT
             MAX(
-                CASE
-                    WHEN p.status = 'Paid'
-                    THEN p.payment_date
-                    ELSE NULL
-                END
+                CASE WHEN p.status = 'Paid'
+                THEN p.payment_date ELSE NULL END
             ) AS last_paid_on,
 
             MAX(
@@ -80,8 +88,7 @@ function loadUnitPaymentSummary(PDO $pdo, int $unitId): array {
             ) AS paid_this_month
 
         FROM payments p
-        INNER JOIN tenants t
-            ON t.tenant_id = p.tenant_id
+        INNER JOIN tenants t ON t.tenant_id = p.tenant_id
         WHERE t.unit_id = :unit_id
           AND p.payment_for = 'Monthly Rent'
     ");
@@ -94,65 +101,63 @@ function loadUnitPaymentSummary(PDO $pdo, int $unitId): array {
     ];
 }
 
-function getMonthlyDueDate(int $dueDay, DateTimeImmutable $date): DateTimeImmutable {
-    $dueDay = max(1, min(31, $dueDay));
-
-    return $date->setDate(
-        (int)$date->format('Y'),
-        (int)$date->format('m'),
-        min($dueDay, (int)$date->format('t'))
-    );
-}
-
 function hydrateUnit(
     array $unit,
     array $tenants = [],
     array $payment = []
 ): array {
     $status = strtolower(trim((string)$unit['status']));
-    $rent = (float)$unit['monthly_rent'];
 
-    // The rent due day belongs to the unit, not the tenant move-in date.
-    $dueDay = max(1, min(31, (int)($unit['due_day'] ?? 1)));
-    $dueDate = null;
     $lastPaidOn = $payment['last_paid_on'] ?? null;
-    $cyclesDue = 0;
+
+    $rent = 0;
     $balance = 0;
+    $cyclesDue = 0;
+    $dueDate = null;
     $paymentStatus = null;
+
+    foreach ($tenants as $tenant) {
+        $rent += (float)($tenant['rent'] ?? 0);
+    }
 
     $isOccupied = $status === 'occupied' && !empty($tenants);
 
     if ($isOccupied) {
-        $today = new DateTimeImmutable('today');
-        $currentMonth = $today->modify('first day of this month');
+        $statuses = [];
 
-        $currentDueDate = getMonthlyDueDate($dueDay, $currentMonth);
+        foreach ($tenants as $tenant) {
+            $dueDay = max(1, min(31, (int)($tenant['dueDay'] ?? 1)));
 
-        $paidThisMonth = !empty($payment['paid_this_month']);
+            $today = new DateTimeImmutable('today');
+            $month = $today->modify('first day of this month');
 
-        if ($paidThisMonth) {
-            $nextMonth = $today->modify('first day of next month');
+            $due = $month->setDate(
+                (int)$month->format('Y'),
+                (int)$month->format('m'),
+                min($dueDay, (int)$month->format('t'))
+            );
 
-            $dueDate = getMonthlyDueDate($dueDay, $nextMonth);
+            $paidStmt = null;
 
-            $balance = 0;
-            $cyclesDue = 0;
-            $paymentStatus = 'Paid';
+            // Payment status is calculated separately by tenant.
+            // The detailed dashboard/payment APIs handle the actual
+            // tenant-specific payment state.
+            $statuses[] = $today > $due ? 'Overdue' : 'Due';
+
+            $balance += (float)($tenant['rent'] ?? 0);
+            $cyclesDue++;
+        }
+
+        if (in_array('Overdue', $statuses, true)) {
+            $paymentStatus = 'Overdue';
         } else {
-            $dueDate = $currentDueDate;
-
-            $balance = $rent;
-            $cyclesDue = 1;
-
-            $paymentStatus = $today > $currentDueDate
-                ? 'Overdue'
-                : 'Due';
+            $paymentStatus = 'Due';
         }
     }
 
     return [
         'id' => (int)$unit['unit_id'],
-        'number' => $unit['unit_number'],
+        'number' => (string)$unit['unit_number'],
 
         'floors' => (int)$unit['number_of_stories'],
         'bedrooms' => (int)$unit['number_of_rooms'],
@@ -161,25 +166,21 @@ function hydrateUnit(
         'notes' => $unit['description'] ?? '',
 
         'rent' => $rent,
-
-        'dueDay' => $dueDay,
+        'dueDay' => null,
         'occupancy' => $status,
 
-        'dueDate' => $dueDate !== null
-            ? $dueDate->format('Y-m-d')
-            : null,
-
+        'dueDate' => $dueDate,
         'lastPaidOn' => $lastPaidOn,
 
         'tenants' => $tenants,
 
         'cyclesDue' => $cyclesDue,
         'balance' => $balance,
-
         'paymentStatus' => $paymentStatus,
 
         'numberOfStories' => (int)$unit['number_of_stories'],
         'numberOfRooms' => (int)$unit['number_of_rooms'],
+
         'hasSink' => (bool)$unit['has_sink'],
         'hasBathroom' => (bool)$unit['has_bathroom'],
         'hasLaundryArea' => (bool)$unit['has_laundry_area'],
@@ -202,7 +203,7 @@ function findUnit(PDO $pdo, int $id): array|false {
     return $stmt->fetch(PDO::FETCH_ASSOC);
 }
 
-/* GET: Retrieve units */
+/* GET */
 if ($method === 'GET') {
     $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 
@@ -227,8 +228,9 @@ if ($method === 'GET') {
     }
 
     $stmt = $pdo->query("
-        SELECT * FROM units
-        ORDER BY CAST(unit_number AS UNSIGNED) ASC, unit_number ASC
+        SELECT *
+        FROM units
+        ORDER BY CAST(unit_number AS UNSIGNED), unit_number
     ");
 
     $units = [];
@@ -254,11 +256,11 @@ if ($method === 'POST') {
 
     $number = trim((string)($data['number'] ?? ''));
 
-    if ($number === '') {
-        respond(['error' => 'Unit number is required.'], 400);
-    }
-
-    if (!preg_match('/^[0-9]{1,2}$/', $number) || (int)$number < 1) {
+    if (
+        $number === '' ||
+        !preg_match('/^[0-9]{1,2}$/', $number) ||
+        (int)$number < 1
+    ) {
         respond([
             'error' => 'Unit number must be a number from 1 to 99.'
         ], 400);
@@ -273,23 +275,15 @@ if ($method === 'POST') {
     $duplicate->execute(['number' => (int)$number]);
 
     if ($duplicate->fetch()) {
-        respond([
-            'error' => "Unit {$number} already exists."
-        ], 409);
-    }
-
-    $rent = (float)($data['rent'] ?? 0);
-
-    if (!is_finite($rent) || $rent < 0) {
-        respond(['error' => 'Enter a valid rent amount.'], 400);
+        respond(['error' => "Unit {$number} already exists."], 409);
     }
 
     $floors = validNumber($data['floors'] ?? 1);
     $bedrooms = validNumber($data['bedrooms'] ?? 1);
 
-    $bathrooms = !empty($data['bathrooms']) ? 1 : 0;
-    $hasSink = !empty($data['hasSink']) ? 1 : 0;
-    $hasLaundry = !empty($data['hasLaundryArea']) ? 1 : 0;
+    $bathrooms = yesNoValue($data['bathrooms'] ?? 0);
+    $hasSink = yesNoValue($data['hasSink'] ?? 0);
+    $hasLaundry = yesNoValue($data['hasLaundryArea'] ?? 0);
 
     $status = getStatus((string)($data['occupancy'] ?? 'vacant'));
     $notes = trim((string)($data['notes'] ?? ''));
@@ -313,7 +307,7 @@ if ($method === 'POST') {
             :sink,
             :bathroom,
             :laundry,
-            :rent,
+            0,
             1,
             :status,
             :description
@@ -327,15 +321,12 @@ if ($method === 'POST') {
         'sink' => $hasSink,
         'bathroom' => $bathrooms,
         'laundry' => $hasLaundry,
-        'rent' => round($rent, 2),
         'status' => $status,
         'description' => $notes
     ]);
 
     $id = (int)$pdo->lastInsertId();
     $created = findUnit($pdo, $id);
-
-    http_response_code(201);
 
     respond([
         'id' => $id,
@@ -362,7 +353,6 @@ if ($method === 'PUT' || $method === 'PATCH') {
 
     $action = $data['action'] ?? 'details';
 
-    /* Update occupancy/status */
     if ($action === 'occupancy') {
         $status = getStatus((string)($data['occupancy'] ?? 'vacant'));
 
@@ -376,64 +366,14 @@ if ($method === 'PUT' || $method === 'PATCH') {
             'status' => $status,
             'id' => $id
         ]);
-    }
+    } else {
+        $number = trim((string)($data['number'] ?? $unit['unit_number']));
 
-    /* Update rent amount and monthly due day */
-    elseif ($action === 'rent') {
-        $rentRaw = $data['rent'] ?? $unit['monthly_rent'];
-        $rent = filter_var($rentRaw, FILTER_VALIDATE_FLOAT);
-
-        if ($rent === false || !is_finite((float)$rent) || (float)$rent < 0) {
-            respond(['error' => 'Enter a valid rent amount.'], 400);
-        }
-
-        $storedDueDay = max(1, min(31, (int)($unit['due_day'] ?? 1)));
-        $hasDueDay = array_key_exists('dueDay', $data);
-        $dueDay = $hasDueDay ? (int)$data['dueDay'] : $storedDueDay;
-
-        // The UI sends both fields. Detect which one the user actually changed:
-        // a changed dueDay wins; otherwise a changed dueDate supplies the day.
-        $dueDateInput = trim((string)($data['dueDate'] ?? ''));
-        if ($dueDateInput !== '') {
-            $parsedDueDate = DateTimeImmutable::createFromFormat('!Y-m-d', $dueDateInput);
-            if (!$parsedDueDate || $parsedDueDate->format('Y-m-d') !== $dueDateInput) {
-                respond(['error' => 'Enter a valid next due date.'], 400);
-            }
-
-            if (!$hasDueDay || $dueDay === $storedDueDay) {
-                $dueDay = (int)$parsedDueDate->format('d');
-            }
-        }
-
-        if ($dueDay < 1 || $dueDay > 31) {
-            respond(['error' => 'Due day must be a number from 1 to 31.'], 400);
-        }
-
-        $stmt = $pdo->prepare("
-            UPDATE units
-            SET monthly_rent = :rent,
-                due_day = :due_day
-            WHERE unit_id = :id
-        ");
-
-        $stmt->execute([
-            'rent' => round((float)$rent, 2),
-            'due_day' => $dueDay,
-            'id' => $id
-        ]);
-    }
-
-    /* Update unit details */
-    else {
-        $number = trim((string)(
-            $data['number'] ?? $unit['unit_number']
-        ));
-
-        if ($number === '') {
-            respond(['error' => 'Unit number is required.'], 400);
-        }
-
-        if (!preg_match('/^[0-9]{1,2}$/', $number) || (int)$number < 1) {
+        if (
+            $number === '' ||
+            !preg_match('/^[0-9]{1,2}$/', $number) ||
+            (int)$number < 1
+        ) {
             respond([
                 'error' => 'Unit number must be a number from 1 to 99.'
             ], 400);
@@ -452,9 +392,7 @@ if ($method === 'PUT' || $method === 'PATCH') {
         ]);
 
         if ($duplicate->fetch()) {
-            respond([
-                'error' => "Unit {$number} already exists."
-            ], 409);
+            respond(['error' => "Unit {$number} already exists."], 409);
         }
 
         $floors = validNumber(
@@ -466,20 +404,18 @@ if ($method === 'PUT' || $method === 'PATCH') {
         );
 
         $bathrooms = array_key_exists('bathrooms', $data)
-            ? (!empty($data['bathrooms']) ? 1 : 0)
+            ? yesNoValue($data['bathrooms'])
             : (int)$unit['has_bathroom'];
 
         $hasSink = array_key_exists('hasSink', $data)
-            ? (!empty($data['hasSink']) ? 1 : 0)
+            ? yesNoValue($data['hasSink'])
             : (int)$unit['has_sink'];
 
         $hasLaundry = array_key_exists('hasLaundryArea', $data)
-            ? (!empty($data['hasLaundryArea']) ? 1 : 0)
+            ? yesNoValue($data['hasLaundryArea'])
             : (int)$unit['has_laundry_area'];
 
-        $notes = (string)(
-            $data['notes'] ?? $unit['description'] ?? ''
-        );
+        $notes = (string)($data['notes'] ?? $unit['description'] ?? '');
 
         $stmt = $pdo->prepare("
             UPDATE units
@@ -534,7 +470,7 @@ if ($method === 'DELETE') {
     } elseif (!empty($_GET['id'])) {
         $ids = [(int)$_GET['id']];
     } elseif (!empty($data['id'])) {
-        $ids = [(int)$data['id']];
+        $ids = [(int)$data['id'];
     }
 
     if (empty($ids)) {
@@ -550,7 +486,6 @@ if ($method === 'DELETE') {
     ");
 
     $check->execute($ids);
-
     $found = $check->fetchAll(PDO::FETCH_ASSOC);
 
     if (count($found) !== count($ids)) {
