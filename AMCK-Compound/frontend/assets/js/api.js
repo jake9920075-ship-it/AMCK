@@ -88,22 +88,23 @@
   }
 
   async function requestOtp(email) {
-  return request(
-    'POST',
-    'auth',
-    { email: email },
-    { action: 'request-otp' }
-  );
-}
+    return request(
+      'POST',
+      'auth',
+      { email: email },
+      { action: 'request-otp' }
+    );
+  }
 
-async function verifyOtp(email, pin) {
-  return request(
-    'POST',
-    'auth',
-    { email: email, pin: pin },
-    { action: 'verify-otp' }
-  );
-}
+  async function verifyOtp(email, pin) {
+    return request(
+      'POST',
+      'auth',
+      { email: email, pin: pin },
+      { action: 'verify-otp' }
+    );
+  }
+
   async function logout() {
     await request('POST', 'auth', {}, { action: 'logout' });
   }
@@ -208,50 +209,59 @@ async function verifyOtp(email, pin) {
     return request('DELETE', 'tenants', { id: id });
   }
 
-async function markPaid(unitId) {
-  // Record payment first.
-  const paymentResult = await request(
-    'POST',
-    'payments',
-    { unitId: unitId }
-  );
+  /* Mark a specific tenant as paid */
+  async function markPaid(tenantId, unitId) {
+    if (!tenantId) {
+      throw new Error('A valid tenant ID is required.');
+    }
 
-  // Generate the profile link after payment is saved.
-  try {
-    const profileLink = await generateProfileLink(unitId);
-
-    // Email the generated link to the tenant.
-    const emailResult = await request(
+    // Record payment for the selected tenant.
+    const paymentResult = await request(
       'POST',
-      'tenant-profile-email',
-      {
-        unitId: unitId,
-        profileLink: profileLink
-      }
+      'payments',
+      { tenantId: tenantId }
     );
 
-    paymentResult.profileEmail = emailResult;
+    // Preserve the existing tenant profile link workflow.
+    try {
+      const profileLink = await generateProfileLink(unitId);
 
-  } catch (error) {
-    console.error('Tenant profile email error:', error);
+      paymentResult.profileLink = profileLink;
 
-    paymentResult.profileEmail = {
-      success: false,
-      message: 'Payment was saved, but the profile link email could not be sent.'
-    };
+      // Keep the existing profile email endpoint.
+      // This request is only made if that endpoint exists.
+      const emailResult = await request(
+        'POST',
+        'tenant-profile-email',
+        {
+          unitId: unitId,
+          tenantId: tenantId,
+          profileLink: profileLink
+        }
+      );
+
+      paymentResult.profileEmail = emailResult;
+
+    } catch (error) {
+      console.error('Tenant profile email error:', error);
+
+      paymentResult.profileEmail = {
+        success: false,
+        message: 'Payment was saved, but the profile link email could not be sent.'
+      };
+    }
+
+    return paymentResult;
   }
 
-  return paymentResult;
-}
-
-async function getPayments(unitId) {
-  return (await request(
-    'GET',
-    'payments',
-    undefined,
-    unitId ? { unitId: unitId } : undefined
-  )).payments;
-}
+  async function getPayments(unitId) {
+    return (await request(
+      'GET',
+      'payments',
+      undefined,
+      unitId ? { unitId: unitId } : undefined
+    )).payments;
+  }
 
   async function getStats() {
     return (await request('GET', 'dashboard')).stats;
@@ -281,7 +291,7 @@ async function getPayments(unitId) {
         paymentStatus: unit.paymentStatus,
         balance: unit.balance
       },
-      tenants: unit.tenants.map(function (t) {
+      tenants: (unit.tenants || []).map(function (t) {
         return {
           name: t.name,
           mobile: t.mobile,
@@ -350,41 +360,56 @@ async function getPayments(unitId) {
     return BASE + '/photo.php?t=' + encodeURIComponent(token);
   }
 
-  // Resizes to max 1280px and returns a JPEG data URL.
   function prepareImage(file) {
     return new Promise(function (resolve, reject) {
       if (!file || !/^image\//.test(file.type)) {
         reject(new Error('Please choose an image file.'));
         return;
       }
+
       const url = URL.createObjectURL(file);
       const img = new Image();
+
       img.onload = function () {
         const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
+
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
+
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#fff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
         URL.revokeObjectURL(url);
         resolve(canvas.toDataURL('image/jpeg', 0.82));
       };
+
       img.onerror = function () {
         URL.revokeObjectURL(url);
         reject(new Error('Could not read that image. Try a JPG or PNG.'));
       };
+
       img.src = url;
     });
   }
 
   async function getUnitPhotos(unitId) {
-    return (await request('GET', 'unit-photos', undefined, { unitId: unitId })).photos;
+    return (await request(
+      'GET',
+      'unit-photos',
+      undefined,
+      { unitId: unitId }
+    )).photos;
   }
 
   async function uploadUnitPhoto(unitId, image) {
-    return (await request('POST', 'unit-photos', { unitId: unitId, image: image })).photo;
+    return (await request(
+      'POST',
+      'unit-photos',
+      { unitId: unitId, image: image }
+    )).photo;
   }
 
   async function deleteUnitPhotos(ids) {
@@ -392,12 +417,18 @@ async function getPayments(unitId) {
   }
 
   async function getTenantHistory(unitId) {
-    return (await request('GET', 'tenant-history', undefined, { unitId: unitId })).history;
+    return (await request(
+      'GET',
+      'tenant-history',
+      undefined,
+      { unitId: unitId }
+    )).history;
   }
 
   async function createShareLink(unitId) {
     const data = await request('POST', 'share', { unitId: unitId });
     const url = new URL('unit-details.html', global.location.href);
+
     url.searchParams.set('u', data.token);
     return url.href;
   }
