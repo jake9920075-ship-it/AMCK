@@ -180,10 +180,13 @@
     return request('DELETE', 'units', { ids: ids });
   }
 
-  async function getTenants() {
-    return (await request('GET', 'tenants')).tenants;
-  }
+  async getTenants() {
+    const response = await request('GET', 'tenants');
 
+    return Array.isArray(response)
+        ? response
+        : (response.tenants || []);
+},
   async function getTenant(id) {
     try {
       return (await request(
