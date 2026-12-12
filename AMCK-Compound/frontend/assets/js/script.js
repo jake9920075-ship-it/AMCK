@@ -1407,6 +1407,7 @@ function initUnits() {
     });
   }
 
+
 async function openTenantForm(tenantId, onSaved) {
   const oldModal = document.getElementById('tenant-form-overlay');
   if (oldModal) oldModal.remove();
@@ -1443,6 +1444,15 @@ async function openTenantForm(tenantId, onSaved) {
   const selectedUnitId = tenant
     ? String(tenant.unitId ?? tenant.unit_id ?? '')
     : '';
+
+  function getUnitValue(unit, keys, fallback) {
+    for (const key of keys) {
+      if (unit[key] !== undefined && unit[key] !== null && unit[key] !== '') {
+        return unit[key];
+      }
+    }
+    return fallback;
+  }
 
   const unitOptions = units
     .filter(function (unit) {
@@ -1505,11 +1515,25 @@ async function openTenantForm(tenantId, onSaved) {
           style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
 
         <label style="display:block;margin-bottom:6px">Unit</label>
-        <select name="unitId" required
+        <select name="unitId" id="tenant-unit-select" required
           style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
           <option value="">Select a unit</option>
           ${unitOptions}
         </select>
+
+        <label style="display:block;margin-bottom:6px">Monthly Rent (₱)</label>
+        <input name="rent" id="tenant-rent" type="number"
+          min="1" step="0.01" required
+          value="${escapeHTML(tenant?.rent ?? tenant?.monthlyRent ?? '')}"
+          placeholder="Enter monthly rent"
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
+
+        <label style="display:block;margin-bottom:6px">Due Day</label>
+        <input name="dueDay" id="tenant-due-day" type="number"
+          min="1" max="31" step="1" required
+          value="${escapeHTML(tenant?.dueDay ?? 1)}"
+          placeholder="1-31"
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
 
         <label style="display:block;margin-bottom:6px">Mobile Number</label>
         <input name="mobile" type="tel"
@@ -1542,63 +1566,113 @@ async function openTenantForm(tenantId, onSaved) {
 
   document.body.appendChild(overlay);
 
+  const unitSelect = overlay.querySelector('#tenant-unit-select');
+  const rentInput = overlay.querySelector('#tenant-rent');
+  const dueDayInput = overlay.querySelector('#tenant-due-day');
+
+  // Fill rent and due day from the selected unit when available.
+  unitSelect.addEventListener('change', function () {
+    const selectedUnit = units.find(function (unit) {
+      const id = unit.id ?? unit.unitId ?? unit.unit_id;
+      return String(id) === unitSelect.value;
+    });
+
+    if (!selectedUnit) return;
+
+    const rent = getUnitValue(
+      selectedUnit,
+      ['rent', 'monthlyRent', 'monthly_rent'],
+      ''
+    );
+
+    const dueDay = getUnitValue(
+      selectedUnit,
+      ['dueDay', 'due_day'],
+      1
+    );
+
+    if (rent !== '') rentInput.value = rent;
+    dueDayInput.value = dueDay;
+  });
+
   function closeForm() {
     overlay.remove();
   }
 
-  overlay.querySelector('#tenant-form-close').addEventListener('click', closeForm);
-  overlay.querySelector('#tenant-form-cancel').addEventListener('click', closeForm);
+  overlay.querySelector('#tenant-form-close')
+    .addEventListener('click', closeForm);
+
+  overlay.querySelector('#tenant-form-cancel')
+    .addEventListener('click', closeForm);
 
   overlay.addEventListener('click', function (event) {
     if (event.target === overlay) closeForm();
   });
 
-  overlay.querySelector('#tenant-form').addEventListener('submit', async function (event) {
-    event.preventDefault();
+  overlay.querySelector('#tenant-form')
+    .addEventListener('submit', async function (event) {
+      event.preventDefault();
 
-    const form = event.currentTarget;
-    const saveButton = overlay.querySelector('#tenant-form-save');
-    const formData = new FormData(form);
+      const form = event.currentTarget;
+      const saveButton = overlay.querySelector('#tenant-form-save');
+      const formData = new FormData(form);
 
-    const data = {
-      name: String(formData.get('name') || '').trim(),
-      unitId: Number(formData.get('unitId')),
-      mobile: String(formData.get('mobile') || '').trim(),
-      email: String(formData.get('email') || '').trim(),
-      moveInDate: String(formData.get('moveInDate') || '')
-    };
+      const data = {
+        name: String(formData.get('name') || '').trim(),
+        unitId: Number(formData.get('unitId')),
+        rent: Number(formData.get('rent')),
+        dueDay: Number(formData.get('dueDay')),
+        mobile: String(formData.get('mobile') || '').trim(),
+        email: String(formData.get('email') || '').trim(),
+        moveInDate: String(formData.get('moveInDate') || '')
+      };
 
-    if (!data.name || !data.unitId || !data.moveInDate) {
-      alert('Please complete the required fields.');
-      return;
-    }
-
-    saveButton.disabled = true;
-    saveButton.textContent = 'Saving...';
-
-    try {
-      if (tenantId) {
-        await Api.updateTenant(tenantId, data);
-      } else {
-        await Api.addTenant(data);
+      if (!data.name || !data.unitId || !data.moveInDate) {
+        alert('Please complete the required fields.');
+        return;
       }
 
-      closeForm();
-
-      if (typeof onSaved === 'function') {
-        await onSaved();
+      if (!Number.isFinite(data.rent) || data.rent <= 0) {
+        alert('Please enter a valid monthly rent.');
+        rentInput.focus();
+        return;
       }
 
-      alert(tenantId ? 'Tenant updated successfully.' : 'Tenant added successfully.');
+      if (!Number.isInteger(data.dueDay) ||
+          data.dueDay < 1 || data.dueDay > 31) {
+        alert('Due day must be between 1 and 31.');
+        dueDayInput.focus();
+        return;
+      }
 
-    } catch (error) {
-      alert(error.message || 'Unable to save tenant.');
-      saveButton.disabled = false;
-      saveButton.textContent = tenantId ? 'Save Changes' : 'Add Tenant';
-    }
-  });
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving...';
+
+      try {
+        if (tenantId) {
+          await Api.updateTenant(tenantId, data);
+        } else {
+          await Api.addTenant(data);
+        }
+
+        closeForm();
+
+        if (typeof onSaved === 'function') {
+          await onSaved();
+        }
+
+        alert(tenantId
+          ? 'Tenant updated successfully.'
+          : 'Tenant added successfully.');
+
+      } catch (error) {
+        alert(error.message || 'Unable to save tenant.');
+        saveButton.disabled = false;
+        saveButton.textContent = tenantId ? 'Save Changes' : 'Add Tenant';
+      }
+    });
 }
-  
+
 function initTenants() {
   const list = document.getElementById('tenants-list');
   const addButton = document.getElementById('add-tenant');
