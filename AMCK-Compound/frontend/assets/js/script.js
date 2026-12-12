@@ -1723,44 +1723,67 @@ async function openTenantForm(tenantId, onSaved) {
 render();
   }
 
-  async function openRentForm(unitId, done) {
-    const unit = await Api.getUnit(unitId);
-    if (!unit) return;
+  
+async function openRentForm(unitId, done) {
+  const unit = await Api.getUnit(unitId);
+  if (!unit) return;
 
-    const body = openModal({
-      title: 'Edit Rent \u00b7 ' + unitLabel(unit),
-      body:
-        '<form class="form" id="rent-form">' +
-        '<div class="form-grid">' +
-        '<label class="field"><span>Rent Amount (P)</span><input name="rent" type="number" min="0" step="any" required></label>' +
-        '<label class="field"><span>Due Day of the Month</span><input name="dueDay" type="number" min="1" max="31" step="1" required></label>' +
-        '</div>' +
-        '<label class="field"><span>Next Due Date</span><input name="dueDate" type="date"><small>Changing the next due date also updates the due day.</small></label>' +
-        '<p class="form-error" role="alert" hidden></p>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">Save Changes</button></div>' +
-        '</form>'
-    });
+  const body = openModal({
+    title: 'Edit Rent · ' + unitLabel(unit),
+    body:
+      '<form class="form" id="rent-form">' +
+      '<div class="form-grid">' +
+      '<label class="field">' +
+      '<span>Rent Amount (P)</span>' +
+      '<input name="rent" type="number" min="0" step="any" required>' +
+      '</label>' +
+      '<label class="field">' +
+      '<span>Due Day of the Month</span>' +
+      '<input name="dueDay" type="number" min="1" max="31" step="1" required>' +
+      '</label>' +
+      '</div>' +
+      '<p class="form-hint">The move-in date will remain unchanged. Only the rent amount and monthly due day can be edited here.</p>' +
+      '<p class="form-error" role="alert" hidden></p>' +
+      '<div class="modal-actions">' +
+      '<button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>' +
+      '<button type="submit" class="btn btn-primary">Save Changes</button>' +
+      '</div>' +
+      '</form>'
+  });
 
-    const form = body.querySelector('#rent-form');
-    form.elements.rent.value = unit.rent;
-    form.elements.dueDay.value = unit.dueDay;
-    form.elements.dueDate.value = unit.dueDate || '';
+  const form = body.querySelector('#rent-form');
 
-    bindForm(form, async function () {
-      try {
-        await Api.updateRent(unitId, Object.fromEntries(new FormData(form).entries()));
-        toast('Rent details updated.');
-        closeModal();
-        if (done) await done();
-      } catch (error) {
-        showFormError(form, error.message);
+  form.elements.rent.value = unit.rent;
+  form.elements.dueDay.value = unit.dueDay || 1;
+
+  bindForm(form, async function () {
+    try {
+      const rent = Number(form.elements.rent.value);
+      const dueDay = Number(form.elements.dueDay.value);
+
+      if (!Number.isFinite(rent) || rent < 0) {
+        throw new Error('Please enter a valid rent amount.');
       }
-    });
-  }
 
-  function initPayments() {
-    const list = document.getElementById('payments-list');
-    const state = { search: '', filter: 'all' };
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+        throw new Error('Due day must be between 1 and 31.');
+      }
+
+      await Api.updateRent(unitId, {
+        rent: rent,
+        dueDay: dueDay
+      });
+
+      toast('Rent amount and due day updated.');
+      closeModal();
+
+      if (done) await done();
+    } catch (error) {
+      showFormError(form, error.message);
+    }
+  });
+}
+
 
     async function render() {
       const term = state.search.trim().toLowerCase();
