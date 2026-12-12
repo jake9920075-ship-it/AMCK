@@ -139,24 +139,30 @@ function hydrateUnit(
         $rent += (float)($tenant['monthlyRent'] ?? 0);
     }
 
+    // Fall back to the unit's own rent when tenants have none set.
+    if ($rent <= 0) {
+        $rent = (float)($unit['monthly_rent'] ?? 0);
+    }
+
     $isOccupied = $status === 'occupied' && !empty($activeTenants);
+    $paidThisMonth = $payment['paid_this_month'] ?? null;
 
     if ($isOccupied) {
         $today = new DateTimeImmutable('today');
+        $month = $today->modify('first day of this month');
+        $daysInMonth = (int)$month->format('t');
         $statuses = [];
         $dueDates = [];
 
         foreach ($activeTenants as $tenant) {
-            $dueDay = max(
-                1,
-                min(31, (int)($tenant['dueDay'] ?? 1))
-            );
+            $dueDay = (int)($tenant['dueDay'] ?? 0);
 
-            $month = $today->modify('first day of this month');
-            $actualDueDay = min(
-                $dueDay,
-                (int)$month->format('t')
-            );
+            if ($dueDay < 1) {
+                $dueDay = (int)($unit['due_day'] ?? 1);
+            }
+
+            $dueDay = max(1, min(31, $dueDay));
+            $actualDueDay = min($dueDay, $daysInMonth);
 
             $due = $month->setDate(
                 (int)$month->format('Y'),
@@ -165,21 +171,39 @@ function hydrateUnit(
             );
 
             $dueDates[] = $due->format('Y-m-d');
-
-            $statuses[] = $today > $due
-                ? 'Overdue'
-                : 'Due';
-
-            $balance += (float)($tenant['monthlyRent'] ?? 0);
-            $cyclesDue++;
+            $statuses[] = $today > $due ? 'Overdue' : 'Pending';
         }
 
         sort($dueDates);
         $dueDate = $dueDates[0] ?? null;
 
-        $paymentStatus = in_array('Overdue', $statuses, true)
-            ? 'Overdue'
-            : 'Due';
+        if ($paidThisMonth !== null) {
+            // Already paid this month: nothing is owed and the next due date is next month.
+            $paymentStatus = 'Paid';
+            $balance = 0.0;
+            $cyclesDue = 0;
+
+            if ($dueDate !== null) {
+                $nextMonth = $month->modify('first day of next month');
+                $nextDay = min(
+                    (int)(new DateTimeImmutable($dueDate))->format('d'),
+                    (int)$nextMonth->format('t')
+                );
+                $dueDate = $nextMonth
+                    ->setDate(
+                        (int)$nextMonth->format('Y'),
+                        (int)$nextMonth->format('m'),
+                        $nextDay
+                    )
+                    ->format('Y-m-d');
+            }
+        } else {
+            $paymentStatus = in_array('Overdue', $statuses, true)
+                ? 'Overdue'
+                : 'Pending';
+            $balance = $rent;
+            $cyclesDue = 1;
+        }
     }
 
     return [
@@ -205,7 +229,7 @@ function hydrateUnit(
         // Rent and payment information
         'rent' => round($rent, 2),
         'monthlyRent' => round($rent, 2),
-        'dueDay' => (int)$unit['due_day'],
+        'dueDay' => (int)($activeTenants[0]['dueDay'] ?? $unit['due_day'] ?? 1),
         'dueDate' => $dueDate,
         'lastPaidOn' => $lastPaidOn,
         'cyclesDue' => $cyclesDue,
@@ -403,6 +427,64 @@ if ($method === 'PUT' || $method === 'PATCH') {
         ]);
     }
 
+    /* Update rent and due day */
+    elseif ($action === 'rent') {
+        $rent = (float)($data['rent'] ?? 0);
+        $dueDay = (int)($data['dueDay'] ?? 1);
+
+        if ($rent < 0) {
+            respond(['error' => 'Rent cannot be negative.'], 400);
+        }
+
+        if ($dueDay < 1 || $dueDay > 31) {
+            respond(['error' => 'Due day must be between 1 and 31.'], 400);
+        }
+
+        $stmt = $pdo->prepare("
+            UPDATE units
+            SET monthly_rent = :rent,
+                due_day = :due_day
+            WHERE unit_id = :id
+        ");
+        $stmt->execute([
+            'rent' => $rent,
+            'due_day' => $dueDay,
+            'id' => $id
+        ]);
+
+        // Keep the tenants' own rent in step with the unit's rent.
+        $tenantStmt = $pdo->prepare("
+            SELECT tenant_id
+            FROM tenants
+            WHERE unit_id = :id
+              AND status = 'Active'
+        ");
+        $tenantStmt->execute(['id' => $id]);
+        $activeIds = $tenantStmt->fetchAll(PDO::FETCH_COLUMN);
+
+        if (count($activeIds) === 1) {
+            $one = $pdo->prepare("
+                UPDATE tenants
+                SET monthly_rent = :rent,
+                    due_day = :due_day
+                WHERE tenant_id = :tenant_id
+            ");
+            $one->execute([
+                'rent' => $rent,
+                'due_day' => $dueDay,
+                'tenant_id' => (int)$activeIds[0]
+            ]);
+        } elseif (count($activeIds) > 1) {
+            $many = $pdo->prepare("
+                UPDATE tenants
+                SET due_day = :due_day
+                WHERE unit_id = :id
+                  AND status = 'Active'
+            ");
+            $many->execute(['due_day' => $dueDay, 'id' => $id]);
+        }
+    }
+
     /* Update unit details */
     else {
         $number = trim((string)(
@@ -512,7 +594,7 @@ if ($method === 'DELETE') {
             static fn($id) => $id > 0
         )));
     } elseif (!empty($_GET['id'])) {
-        $ids = [(int)$_GET['id'];
+        $ids = [(int)$_GET['id']];
     } elseif (!empty($data['id'])) {
         $ids = [(int)$data['id']];
     }
