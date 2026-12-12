@@ -263,14 +263,21 @@ try {
 
         // Email one receipt per address (never the same address twice).
         // A mail failure never undoes the payment.
+       
         $emailsSent = 0;
         $emailsFailed = 0;
         $emailed = [];
 
+        $profileLink = trim((string)($data['profileLink'] ?? ''));
+
         foreach ($recorded as $payment) {
             $email = strtolower($payment['email']);
 
-            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || isset($emailed[$email])) {
+            if (
+                $email === '' ||
+                !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+                isset($emailed[$email])
+            ) {
                 continue;
             }
 
@@ -283,7 +290,8 @@ try {
                     $payment['unitNumber'],
                     $payment['amount'],
                     $payment['dueDate'],
-                    $payment['paidOn']
+                    $payment['paidOn'],
+                    $profileLink
                 );
             } catch (Throwable $e) {
                 error_log('AMCK receipt error: ' . $e->getMessage());
