@@ -1407,6 +1407,197 @@ function initUnits() {
     });
   }
 
+async function openTenantForm(tenantId, onSaved) {
+  const oldModal = document.getElementById('tenant-form-overlay');
+  if (oldModal) oldModal.remove();
+
+  const escapeHTML = function (value) {
+    return String(value ?? '').replace(/[&<>"']/g, function (char) {
+      return {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      }[char];
+    });
+  };
+
+  let tenant = null;
+  let units = [];
+
+  try {
+    if (tenantId) {
+      tenant = await Api.getTenant(tenantId);
+      if (!tenant) throw new Error('Tenant not found.');
+    }
+
+    units = await Api.getUnits();
+    if (!Array.isArray(units)) units = [];
+
+  } catch (error) {
+    alert(error.message || 'Unable to load tenant information.');
+    return;
+  }
+
+  const selectedUnitId = tenant
+    ? String(tenant.unitId ?? tenant.unit_id ?? '')
+    : '';
+
+  const unitOptions = units
+    .filter(function (unit) {
+      const id = unit.id ?? unit.unitId ?? unit.unit_id;
+      const status = String(unit.status || '').toLowerCase();
+
+      return String(id) === selectedUnitId ||
+        !status ||
+        status === 'vacant';
+    })
+    .map(function (unit) {
+      const id = unit.id ?? unit.unitId ?? unit.unit_id;
+      const number = unit.number ?? unit.unitNumber ??
+        unit.unit_number ?? id;
+
+      return '<option value="' + escapeHTML(id) + '"' +
+        (String(id) === selectedUnitId ? ' selected' : '') +
+        '>Unit ' + escapeHTML(number) + '</option>';
+    })
+    .join('');
+
+  const overlay = document.createElement('div');
+  overlay.id = 'tenant-form-overlay';
+
+  overlay.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'z-index:99999',
+    'background:rgba(0,0,0,.6)',
+    'display:flex',
+    'align-items:center',
+    'justify-content:center',
+    'padding:16px',
+    'overflow-y:auto'
+  ].join(';');
+
+  overlay.innerHTML = `
+    <div style="
+      background:var(--card-bg,#fff);
+      color:var(--text-color,#222);
+      width:100%;
+      max-width:480px;
+      max-height:90vh;
+      overflow-y:auto;
+      border-radius:14px;
+      padding:24px;
+      box-shadow:0 10px 40px rgba(0,0,0,.2);
+    ">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
+        <h2 style="margin:0">${tenantId ? 'Edit Tenant' : 'Add Tenant'}</h2>
+        <button type="button" id="tenant-form-close"
+          style="border:0;background:transparent;font-size:25px;cursor:pointer">×</button>
+      </div>
+
+      <form id="tenant-form">
+        <label style="display:block;margin-bottom:6px">Full Name</label>
+        <input name="name" type="text" required
+          value="${escapeHTML(tenant?.name ?? tenant?.full_name ?? '')}"
+          placeholder="Enter tenant's full name"
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
+
+        <label style="display:block;margin-bottom:6px">Unit</label>
+        <select name="unitId" required
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
+          <option value="">Select a unit</option>
+          ${unitOptions}
+        </select>
+
+        <label style="display:block;margin-bottom:6px">Mobile Number</label>
+        <input name="mobile" type="tel"
+          value="${escapeHTML(tenant?.mobile ?? tenant?.phone ?? '')}"
+          placeholder="Enter mobile number"
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
+
+        <label style="display:block;margin-bottom:6px">Email Address</label>
+        <input name="email" type="email"
+          value="${escapeHTML(tenant?.email ?? '')}"
+          placeholder="Enter email address"
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:15px">
+
+        <label style="display:block;margin-bottom:6px">Move-in Date</label>
+        <input name="moveInDate" type="date" required
+          value="${escapeHTML(String(tenant?.moveInDate ?? tenant?.move_in_date ?? '').slice(0, 10))}"
+          style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:20px">
+
+        <div style="display:flex;gap:10px;justify-content:flex-end">
+          <button type="button" id="tenant-form-cancel"
+            style="padding:11px 18px;cursor:pointer">Cancel</button>
+          <button type="submit" id="tenant-form-save"
+            style="padding:11px 20px;cursor:pointer">
+            ${tenantId ? 'Save Changes' : 'Add Tenant'}
+          </button>
+        </div>
+      </form>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  function closeForm() {
+    overlay.remove();
+  }
+
+  overlay.querySelector('#tenant-form-close').addEventListener('click', closeForm);
+  overlay.querySelector('#tenant-form-cancel').addEventListener('click', closeForm);
+
+  overlay.addEventListener('click', function (event) {
+    if (event.target === overlay) closeForm();
+  });
+
+  overlay.querySelector('#tenant-form').addEventListener('submit', async function (event) {
+    event.preventDefault();
+
+    const form = event.currentTarget;
+    const saveButton = overlay.querySelector('#tenant-form-save');
+    const formData = new FormData(form);
+
+    const data = {
+      name: String(formData.get('name') || '').trim(),
+      unitId: Number(formData.get('unitId')),
+      mobile: String(formData.get('mobile') || '').trim(),
+      email: String(formData.get('email') || '').trim(),
+      moveInDate: String(formData.get('moveInDate') || '')
+    };
+
+    if (!data.name || !data.unitId || !data.moveInDate) {
+      alert('Please complete the required fields.');
+      return;
+    }
+
+    saveButton.disabled = true;
+    saveButton.textContent = 'Saving...';
+
+    try {
+      if (tenantId) {
+        await Api.updateTenant(tenantId, data);
+      } else {
+        await Api.addTenant(data);
+      }
+
+      closeForm();
+
+      if (typeof onSaved === 'function') {
+        await onSaved();
+      }
+
+      alert(tenantId ? 'Tenant updated successfully.' : 'Tenant added successfully.');
+
+    } catch (error) {
+      alert(error.message || 'Unable to save tenant.');
+      saveButton.disabled = false;
+      saveButton.textContent = tenantId ? 'Save Changes' : 'Add Tenant';
+    }
+  });
+}
   
 function initTenants() {
   const list = document.getElementById('tenants-list');
