@@ -70,20 +70,25 @@
     return new Date(parts[0], parts[1] - 1, parts[2]);
   }
 
-  function nextDueAfter(unit) {
-    const current = parseISO(unit.dueDate);
+  function nextDueAfter(tenant) {
+    const dueDay = Number(tenant.dueDay || 1);
+    const current = tenant.dueDate
+      ? parseISO(tenant.dueDate)
+      : new Date();
+
     const target = new Date(
       current.getFullYear(),
       current.getMonth() + 1,
       1
     );
+
     const lastDay = new Date(
       target.getFullYear(),
       target.getMonth() + 1,
       0
     ).getDate();
 
-    target.setDate(Math.min(Number(unit.dueDay), lastDay));
+    target.setDate(Math.min(dueDay, lastDay));
     return toISO(target);
   }
 
@@ -209,13 +214,12 @@
     return request('DELETE', 'tenants', { id: id });
   }
 
-  /* Mark a specific tenant as paid */
+  /* Mark an individual tenant as paid */
   async function markPaid(tenantId, unitId) {
     if (!tenantId) {
       throw new Error('A valid tenant ID is required.');
     }
 
-    // Record payment for the selected tenant.
     const paymentResult = await request(
       'POST',
       'payments',
@@ -223,32 +227,13 @@
     );
 
     // Preserve the existing tenant profile link workflow.
-    try {
-      const profileLink = await generateProfileLink(unitId);
-
-      paymentResult.profileLink = profileLink;
-
-      // Keep the existing profile email endpoint.
-      // This request is only made if that endpoint exists.
-      const emailResult = await request(
-        'POST',
-        'tenant-profile-email',
-        {
-          unitId: unitId,
-          tenantId: tenantId,
-          profileLink: profileLink
-        }
-      );
-
-      paymentResult.profileEmail = emailResult;
-
-    } catch (error) {
-      console.error('Tenant profile email error:', error);
-
-      paymentResult.profileEmail = {
-        success: false,
-        message: 'Payment was saved, but the profile link email could not be sent.'
-      };
+    if (unitId) {
+      try {
+        paymentResult.profileLink = await generateProfileLink(unitId);
+      } catch (error) {
+        console.error('Profile link generation error:', error);
+        paymentResult.profileLink = null;
+      }
     }
 
     return paymentResult;
