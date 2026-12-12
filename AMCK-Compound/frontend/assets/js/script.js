@@ -939,32 +939,50 @@ function renderGate() {
     const pending = [];
     const removeIds = new Set();
 
-    const body = openModal({
-      title: editing ? 'Edit Unit' : 'Add Unit',
-      body:
-        '<form class="form" id="unit-form">' +
-        '<div class="form-grid">' +
-        '<label class="field"><span>Unit Number (1-99)</span><input name="number" required maxlength="2" inputmode="numeric" pattern="[0-9]{1,2}" title="Enter a number from 1 to 99"></label>' +
-        '<label class="field"><span>Floors</span><input name="floors" type="number" min="0" step="1"></label>' +
-        '<label class="field"><span>Bedrooms</span><input name="bedrooms" type="number" min="0" step="1"></label>' +
-        '<label class="field"><span>Bathrooms</span><input name="bathrooms" type="number" min="0" step="1"></label>' +
-        (!editing
-          ? '<label class="field"><span>Monthly Rent (P)</span><input name="rent" type="number" min="0" step="any" required></label>' +
-            '<label class="field"><span>Due Day of the Month</span><input name="dueDay" type="number" min="1" max="31" step="1" required></label>' +
-            '<label class="field"><span>Occupancy</span><select name="occupancy"><option value="vacant">Vacant</option><option value="occupied">Occupied</option></select></label>'
-          : '') +
-        '</div>' +
-        '<div class="field"><span>Photos</span>' +
-        '<div class="photo-grid" id="photo-grid"></div>' +
-        '<div class="photo-actions"><button type="button" class="btn btn-ghost btn-sm" id="photo-upload">Upload Photo</button>' +
-        '<input type="file" id="photo-input" accept="image/*" multiple hidden></div>' +
-        '<small>Up to ' + MAX_PHOTOS + ' photos. They are resized automatically.</small></div>' +
-        '<label class="field"><span>Additional Details</span><textarea name="notes" rows="3" maxlength="300" placeholder="Other details about this unit"></textarea></label>' +
-        '<p class="form-error" role="alert" hidden></p>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">' +
-        (editing ? 'Save Changes' : 'Add Unit') + '</button></div>' +
-        '</form>'
-    });
+    
+const body = openModal({
+  title: editing ? 'Edit Unit' : 'Add Unit',
+  body:
+    '<form class="form" id="unit-form">' +
+
+    '<div class="form-grid">' +
+    '<label class="field"><span>Unit Number (1-99)</span><input name="number" required maxlength="2" inputmode="numeric" pattern="[0-9]{1,2}" title="Enter a number from 1 to 99"></label>' +
+    '</div>' +
+
+    '<h3 style="margin:20px 0 5px;">Apartment Details</h3>' +
+    '<p class="muted" style="font-size:13px;margin:0 0 15px;">These details will be saved to the selected unit.</p>' +
+
+    '<div class="form-grid">' +
+    '<label class="field"><span>Floors</span><input name="floors" type="number" min="0" step="1"></label>' +
+    '<label class="field"><span>Bedrooms</span><input name="bedrooms" type="number" min="0" step="1"></label>' +
+    '<label class="field"><span>Bathrooms</span><input name="bathrooms" type="number" min="0" step="1"></label>' +
+
+    '<label class="field"><span>Sink</span><select name="hasSink"><option value="1">Yes</option><option value="0">No</option></select></label>' +
+
+    '<label class="field"><span>Laundry Area</span><select name="hasLaundryArea"><option value="1">Yes</option><option value="0">No</option></select></label>' +
+
+    (!editing
+      ? '<label class="field"><span>Monthly Rent (P)</span><input name="rent" type="number" min="0" step="any" required></label>' +
+        '<label class="field"><span>Due Day of the Month</span><input name="dueDay" type="number" min="1" max="31" step="1" required></label>' +
+        '<label class="field"><span>Occupancy</span><select name="occupancy"><option value="vacant">Vacant</option><option value="occupied">Occupied</option></select></label>'
+      : '') +
+    '</div>' +
+
+    '<div class="field"><span>Photos</span>' +
+    '<div class="photo-grid" id="photo-grid"></div>' +
+    '<div class="photo-actions"><button type="button" class="btn btn-ghost btn-sm" id="photo-upload">Upload Photo</button>' +
+    '<input type="file" id="photo-input" accept="image/*" multiple hidden></div>' +
+    '<small>Up to ' + MAX_PHOTOS + ' photos. They are resized automatically.</small></div>' +
+
+    '<label class="field"><span>Additional Details</span><textarea name="notes" rows="3" maxlength="300" placeholder="Other details about this unit"></textarea></label>' +
+
+    '<p class="form-error" role="alert" hidden></p>' +
+
+    '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">' +
+    (editing ? 'Save Changes' : 'Add Unit') + '</button></div>' +
+
+    '</form>'
+});
 
     const form = body.querySelector('#unit-form');
     const grid = body.querySelector('#photo-grid');
