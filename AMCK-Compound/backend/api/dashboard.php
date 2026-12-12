@@ -1,3 +1,4 @@
+
 <?php
 declare(strict_types=1);
 
@@ -5,6 +6,7 @@ require_once __DIR__ . '/../config/db.php';
 requireAuth();
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate');
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     http_response_code(405);
@@ -18,48 +20,42 @@ try {
     $monthStart = $today->format('Y-m-01');
     $monthEnd = $today->format('Y-m-t');
 
+    // Get all units.
     $units = $pdo->query("
-        SELECT *
+        SELECT unit_id, unit_number, status
         FROM units
-        ORDER BY CAST(unit_number AS UNSIGNED) ASC, unit_number ASC
+        ORDER BY CAST(unit_number AS UNSIGNED), unit_number
     ")->fetchAll(PDO::FETCH_ASSOC);
 
-    $tenants = $pdo->query("
-        SELECT *
-        FROM tenants
-        ORDER BY full_name ASC
-    ")->fetchAll(PDO::FETCH_ASSOC);
+    // Get active tenants and their individual rent and due day.
+    $tenantStmt = $pdo->query("
+        SELECT
+            t.tenant_id,
+            t.unit_id,
+            t.full_name,
+            t.phone,
+            t.email,
+            t.status,
+            t.monthly_rent,
+            t.due_day
+        FROM tenants t
+        WHERE t.status = 'Active'
+          AND t.unit_id IS NOT NULL
+        ORDER BY t.full_name ASC
+    ");
 
-    $tenantsByUnit = [];
+    $tenants = $tenantStmt->fetchAll(PDO::FETCH_ASSOC);
 
-    foreach ($tenants as $tenant) {
-        if ($tenant['unit_id'] === null) {
-            continue;
-        }
-
-        $unitId = (int)$tenant['unit_id'];
-
-        $tenantsByUnit[$unitId][] = [
-            'id' => (int)$tenant['tenant_id'],
-            'unitId' => $unitId,
-            'name' => $tenant['full_name'],
-            'mobile' => $tenant['phone'],
-            'email' => $tenant['email'],
-            'status' => $tenant['status']
-        ];
-    }
-
-    // Get this month's paid payments, grouped by unit.
+    // Get monthly rent payments for each tenant.
     $paidStmt = $pdo->prepare("
         SELECT
-            t.unit_id,
-            SUM(p.amount) AS collected,
-            COUNT(p.payment_id) AS payment_count
-        FROM payments p
-        INNER JOIN tenants t ON t.tenant_id = p.tenant_id
-        WHERE p.payment_date BETWEEN :month_start AND :month_end
-          AND p.status = 'Paid'
-        GROUP BY t.unit_id
+            tenant_id,
+            SUM(amount) AS collected
+        FROM payments
+        WHERE payment_date BETWEEN :month_start AND :month_end
+          AND status = 'Paid'
+          AND payment_for = 'Monthly Rent'
+        GROUP BY tenant_id
     ");
 
     $paidStmt->execute([
@@ -67,15 +63,20 @@ try {
         'month_end' => $monthEnd
     ]);
 
-    $paidByUnit = [];
+    $paidByTenant = [];
 
-    foreach ($paidStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        if ($row['unit_id'] !== null) {
-            $paidByUnit[(int)$row['unit_id']] = [
-                'collected' => (float)$row['collected'],
-                'count' => (int)$row['payment_count']
-            ];
-        }
+    foreach ($paidStmt->fetchAll(PDO::FETCH_ASSOC) as $payment) {
+        $paidByTenant[(int)$payment['tenant_id']] =
+            (float)$payment['collected'];
+    }
+
+    // Group active tenants by unit.
+    $tenantsByUnit = [];
+
+    foreach ($tenants as $tenant) {
+        $unitId = (int)$tenant['unit_id'];
+
+        $tenantsByUnit[$unitId][] = $tenant;
     }
 
     $totalUnits = count($units);
@@ -83,91 +84,127 @@ try {
     $vacantCount = 0;
     $paidCount = 0;
     $overdueCount = 0;
+
     $expectedRent = 0.0;
     $collected = 0.0;
+
     $unpaidUnits = [];
 
     foreach ($units as $unit) {
         $unitId = (int)$unit['unit_id'];
-        $status = $unit['status'];
-        $rent = (float)$unit['monthly_rent'];
 
-        if ($status !== 'Occupied') {
+        if ($unit['status'] !== 'Occupied') {
             $vacantCount++;
             continue;
         }
 
         $occupiedCount++;
-        $expectedRent += $rent;
 
-        $unitTenants = array_values(array_filter(
-            $tenantsByUnit[$unitId] ?? [],
-            static fn(array $tenant): bool => $tenant['status'] === 'Active'
-        ));
+        $unitTenants = $tenantsByUnit[$unitId] ?? [];
 
-        $paidInfo = $paidByUnit[$unitId] ?? null;
-        $isPaid = $paidInfo !== null;
+        $unpaidTenants = [];
+        $unitUnpaidBalance = 0.0;
+        $unitHasOverdue = false;
+        $unitDueDates = [];
+        $unitDueDays = [];
 
-        if ($isPaid) {
-            $paidCount++;
-            $collected += $paidInfo['collected'];
-            continue;
-        }
+        foreach ($unitTenants as $tenant) {
+            $tenantId = (int)$tenant['tenant_id'];
 
-        // Use the move-in day as the monthly due day.
-        $dueDay = 1;
+            $rent = round((float)$tenant['monthly_rent'], 2);
+            $dueDay = max(1, min(31, (int)$tenant['due_day']));
 
-        foreach ($tenants as $tenant) {
-            if (
-                (int)($tenant['unit_id'] ?? 0) === $unitId &&
-                !empty($tenant['move_in_date']) &&
-                $tenant['status'] === 'Active'
-            ) {
-                $dueDay = (int)(new DateTimeImmutable(
-                    (string)$tenant['move_in_date']
-                ))->format('d');
-                break;
+            $expectedRent += $rent;
+
+            // Adjust due day for shorter months.
+            $daysInMonth = (int)$today->format('t');
+            $actualDueDay = min($dueDay, $daysInMonth);
+
+            $dueDate = $today->format('Y-m-') .
+                str_pad(
+                    (string)$actualDueDay,
+                    2,
+                    '0',
+                    STR_PAD_LEFT
+                );
+
+            $tenantCollected = $paidByTenant[$tenantId] ?? 0.0;
+
+            if ($tenantCollected > 0) {
+                $paidCount++;
+                $collected += $tenantCollected;
+                continue;
             }
+
+            // Due on the due date; overdue starting the next day.
+            $paymentStatus = $todayString > $dueDate
+                ? 'Overdue'
+                : 'Pending';
+
+            if ($paymentStatus === 'Overdue') {
+                $overdueCount++;
+                $unitHasOverdue = true;
+            }
+
+            $balance = $rent;
+
+            $unitUnpaidBalance += $balance;
+            $unitDueDates[] = $dueDate;
+            $unitDueDays[] = $dueDay;
+
+            $unpaidTenants[] = [
+                'id' => $tenantId,
+                'unitId' => $unitId,
+                'name' => $tenant['full_name'],
+                'mobile' => $tenant['phone'],
+                'email' => $tenant['email'],
+                'status' => $tenant['status'],
+                'rent' => $rent,
+                'monthlyRent' => $rent,
+                'dueDay' => $dueDay,
+                'dueDate' => $dueDate,
+                'paymentStatus' => $paymentStatus,
+                'balance' => $balance
+            ];
         }
 
-        $dueDay = max(1, min(31, $dueDay));
-        $daysInMonth = (int)$today->format('t');
-        $actualDueDay = min($dueDay, $daysInMonth);
+        // Only include units that have unpaid tenants.
+        if (count($unpaidTenants) > 0) {
+            sort($unitDueDates);
+            sort($unitDueDays);
 
-        $dueDate = $today->format('Y-m-') .
-            str_pad((string)$actualDueDay, 2, '0', STR_PAD_LEFT);
-
-        $paymentStatus = $todayString > $dueDate ? 'Overdue' : 'Pending';
-
-        if ($paymentStatus === 'Overdue') {
-            $overdueCount++;
+            $unpaidUnits[] = [
+                'id' => $unitId,
+                'number' => $unit['unit_number'],
+                'rent' => round($unitUnpaidBalance, 2),
+                'dueDay' => $unitDueDays[0],
+                'dueDate' => $unitDueDates[0],
+                'paymentStatus' => $unitHasOverdue
+                    ? 'Overdue'
+                    : 'Pending',
+                'cyclesDue' => 1,
+                'balance' => round($unitUnpaidBalance, 2),
+                'tenants' => $unpaidTenants
+            ];
         }
-
-        $unpaidUnits[] = [
-            'id' => $unitId,
-            'number' => $unit['unit_number'],
-            'rent' => $rent,
-            'dueDay' => $dueDay,
-            'dueDate' => $dueDate,
-            'paymentStatus' => $paymentStatus,
-            'cyclesDue' => 1,
-            'balance' => $rent,
-            'tenants' => $unitTenants
-        ];
     }
 
+    // Sort unpaid units by highest outstanding balance.
     usort(
         $unpaidUnits,
         static fn(array $a, array $b): int =>
             $b['balance'] <=> $a['balance']
     );
 
-    $remaining = max(0.0, round($expectedRent - $collected, 2));
+    $remaining = max(
+        0.0,
+        round($expectedRent - $collected, 2)
+    );
 
     $totalUnpaidBalance = array_reduce(
         $unpaidUnits,
-        static fn(float $carry, array $item): float =>
-            $carry + $item['balance'],
+        static fn(float $total, array $unit): float =>
+            $total + (float)$unit['balance'],
         0.0
     );
 
@@ -184,10 +221,14 @@ try {
         ],
         'unpaidUnits' => $unpaidUnits,
         'totalUnpaidBalance' => round($totalUnpaidBalance, 2)
-    ]);
+    ], JSON_INVALID_UTF8_SUBSTITUTE);
 
 } catch (Throwable $e) {
     error_log('Dashboard API error: ' . $e->getMessage());
+
     http_response_code(500);
-    echo json_encode(['error' => 'Unable to load dashboard data.']);
+
+    echo json_encode([
+        'error' => 'Unable to load dashboard data.'
+    ]);
 }
