@@ -1900,46 +1900,7 @@ function initTenants() {
     render();
   }
 
-  function initProfile() {
-    const root = document.getElementById('profile-root');
-    const profile = Api.readProfileFromUrl(window.location.search);
-    if (!profile) {
-      root.innerHTML = '<div class="card">' + emptyState('Link not valid', 'This tenant profile link is incomplete or invalid. Please ask your landlord for a new link.') + '</div>';
-      return;
-    }
-
-    const u = profile.unit;
-    const tenants = Array.isArray(profile.tenants) ? profile.tenants : [];
-    const payments = Array.isArray(profile.payments) ? profile.payments : [];
-
-    root.innerHTML =
-      '<section class="profile-hero"><div><h1>Unit ' + esc(u.number) + '</h1><p class="muted">Rent and payment information</p></div>' +
-      badge(u.paymentStatus) + '</section>' +
-      '<section class="card"><h2 class="section-title">Rent Information</h2><div class="detail-grid" style="margin-top:14px">' +
-      '<div><span class="label">Rent Amount</span><strong>' + money(u.rent) + '</strong></div>' +
-      '<div><span class="label">Rent Schedule</span><strong>Every ' + esc(ordinal(Number(u.dueDay))) + ' of the month</strong></div>' +
-      '<div><span class="label">Next Due Date</span><strong>' + fmtDate(u.dueDate) + '</strong></div>' +
-      '<div><span class="label">Outstanding Balance</span><strong>' + money(u.balance) + '</strong></div></div></section>' +
-      '<section class="card"><h2 class="section-title">Tenant Information</h2><div style="margin-top:14px">' +
-      (tenants.length
-        ? '<ul class="plain-list">' + tenants.map(function (t) {
-            return '<li><strong>' + esc(t.name) + '</strong><span>' + esc(t.mobile) + ' &middot; ' + esc(t.email) + '</span></li>';
-          }).join('') + '</ul>'
-        : '<p class="muted">No tenant information available.</p>') +
-      '</div></section>' +
-      '<section class="card"><h2 class="section-title">Unit Details</h2><div class="detail-grid" style="margin-top:14px">' +
-      '<div><span class="label">Floors</span><strong>' + value(u.floors) + '</strong></div>' +
-      '<div><span class="label">Bedrooms</span><strong>' + value(u.bedrooms) + '</strong></div>' +
-      '<div><span class="label">Bathrooms</span><strong>' + value(u.bathrooms) + '</strong></div></div>' +
-      (u.notes ? '<p>' + esc(u.notes) + '</p>' : '') + '</section>' +
-      '<section class="card"><h2 class="section-title">Payment History</h2><div style="margin-top:14px">' +
-      (payments.length ? paymentsTable(payments) : '<p class="muted">No payments recorded yet.</p>') +
-      '</div></section>' +
-      '<p class="notice">This page is read-only and shows information as of ' +
-      fmtDate(profile.generatedOn) +
-      '. For updates or questions, please contact your landlord.</p>';
-  }
-
+ initTenantProfile
   async function initShare() {
     const root = document.getElementById('share-root');
     const token = new URLSearchParams(window.location.search).get('u');
