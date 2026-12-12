@@ -1277,6 +1277,7 @@ const body = openModal({
   }
 
   
+
 async function openTenantForm(tenantId, onSaved) {
   const oldModal = document.getElementById('tenant-form-overlay');
   if (oldModal) oldModal.remove();
@@ -1335,16 +1336,19 @@ async function openTenantForm(tenantId, onSaved) {
     });
   }
 
+  // Allow both Vacant and Occupied units.
+  // Do not allow Maintenance units, except the tenant's current unit.
   const unitOptions = units
     .filter(function (unit) {
       const id = unit.id ?? unit.unitId ?? unit.unit_id;
       const status = String(
         unit.status || unit.occupancy || ''
-      ).toLowerCase();
+      ).toLowerCase().trim();
 
       return String(id) === selectedUnitId ||
         !status ||
-        status === 'vacant';
+        status === 'vacant' ||
+        status === 'occupied';
     })
     .map(function (unit) {
       const id = unit.id ?? unit.unitId ?? unit.unit_id;
@@ -1353,51 +1357,40 @@ async function openTenantForm(tenantId, onSaved) {
         unit.unit_number ??
         id;
 
+      const status = String(
+        unit.status || unit.occupancy || ''
+      ).toLowerCase();
+
+      const statusLabel = status === 'occupied'
+        ? ' (Occupied)'
+        : status === 'maintenance'
+          ? ' (Maintenance)'
+          : ' (Vacant)';
+
       return '<option value="' + escapeHTML(id) + '"' +
         (String(id) === selectedUnitId ? ' selected' : '') +
-        '>Unit ' + escapeHTML(number) + '</option>';
+        '>Unit ' + escapeHTML(number) +
+        escapeHTML(statusLabel) + '</option>';
     })
     .join('');
 
   const initialUnit = findUnit(selectedUnitId);
 
-  const initialFloors = getUnitValue(
-    initialUnit || {},
-    ['floors', 'numberOfStories', 'number_of_stories'],
-    1
-  );
-
-  const initialBedrooms = getUnitValue(
-    initialUnit || {},
-    ['bedrooms', 'numberOfRooms', 'number_of_rooms'],
-    1
-  );
-
-  const initialBathrooms = getUnitValue(
-    initialUnit || {},
-    ['bathrooms', 'numberOfBathrooms', 'hasBathroom', 'number_of_bathroom'],
-    0
-  );
-
-  const initialSink = getUnitValue(
-    initialUnit || {},
-    ['hasSink', 'has_sink'],
-    false
-  );
-
-  const initialLaundry = getUnitValue(
-    initialUnit || {},
-    ['hasLaundryArea', 'has_laundry_area'],
-    false
-  );
-
   const initialRent = tenant
     ? tenant.rent ?? tenant.monthlyRent ?? ''
-    : getUnitValue(initialUnit || {}, ['rent', 'monthlyRent', 'monthly_rent'], '');
+    : getUnitValue(
+        initialUnit || {},
+        ['rent', 'monthlyRent', 'monthly_rent'],
+        ''
+      );
 
   const initialDueDay = tenant
-    ? tenant.dueDay ?? 1
-    : getUnitValue(initialUnit || {}, ['dueDay', 'due_day'], 1);
+    ? tenant.dueDay ?? tenant.due_day ?? 1
+    : getUnitValue(
+        initialUnit || {},
+        ['dueDay', 'due_day'],
+        1
+      );
 
   const overlay = document.createElement('div');
   overlay.id = 'tenant-form-overlay';
@@ -1490,59 +1483,6 @@ async function openTenantForm(tenantId, onSaved) {
           value="${escapeHTML(String(tenant?.moveInDate ?? tenant?.move_in_date ?? '').slice(0, 10))}"
           style="box-sizing:border-box;width:100%;padding:11px;margin-bottom:20px">
 
-        <hr style="border:0;border-top:1px solid #ddd;margin:10px 0 20px">
-
-        <h3 style="margin:0 0 5px">Apartment Details</h3>
-        <p style="font-size:13px;color:#888;margin:0 0 15px">
-          These details will be saved to the selected unit.
-        </p>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-
-          <div>
-            <label style="display:block;margin-bottom:6px">Floors</label>
-            <input name="floors" id="tenant-floors" type="number"
-              min="0" max="99" step="1" required
-              value="${escapeHTML(initialFloors)}"
-              style="box-sizing:border-box;width:100%;padding:11px">
-          </div>
-
-          <div>
-            <label style="display:block;margin-bottom:6px">Bedrooms</label>
-            <input name="bedrooms" id="tenant-bedrooms" type="number"
-              min="0" max="99" step="1" required
-              value="${escapeHTML(initialBedrooms)}"
-              style="box-sizing:border-box;width:100%;padding:11px">
-          </div>
-
-          <div>
-            <label style="display:block;margin-bottom:6px">Bathrooms</label>
-            <input name="bathrooms" id="tenant-bathrooms" type="number"
-              min="0" max="99" step="1" required
-              value="${escapeHTML(initialBathrooms)}"
-              style="box-sizing:border-box;width:100%;padding:11px">
-          </div>
-
-          <div>
-            <label style="display:block;margin-bottom:6px">Sink</label>
-            <select name="hasSink" id="tenant-sink"
-              style="box-sizing:border-box;width:100%;padding:11px">
-              <option value="1" ${initialSink ? 'selected' : ''}>Yes</option>
-              <option value="0" ${!initialSink ? 'selected' : ''}>No</option>
-            </select>
-          </div>
-
-          <div>
-            <label style="display:block;margin-bottom:6px">Laundry Area</label>
-            <select name="hasLaundryArea" id="tenant-laundry"
-              style="box-sizing:border-box;width:100%;padding:11px">
-              <option value="1" ${initialLaundry ? 'selected' : ''}>Yes</option>
-              <option value="0" ${!initialLaundry ? 'selected' : ''}>No</option>
-            </select>
-          </div>
-
-        </div>
-
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:25px">
           <button type="button" id="tenant-form-cancel"
             style="padding:11px 18px;cursor:pointer">
@@ -1565,46 +1505,7 @@ async function openTenantForm(tenantId, onSaved) {
   const rentInput = overlay.querySelector('#tenant-rent');
   const dueDayInput = overlay.querySelector('#tenant-due-day');
 
-  const floorsInput = overlay.querySelector('#tenant-floors');
-  const bedroomsInput = overlay.querySelector('#tenant-bedrooms');
-  const bathroomsInput = overlay.querySelector('#tenant-bathrooms');
-  const sinkInput = overlay.querySelector('#tenant-sink');
-  const laundryInput = overlay.querySelector('#tenant-laundry');
-
-  function fillUnitDetails(unit) {
-    if (!unit) return;
-
-    floorsInput.value = getUnitValue(
-      unit,
-      ['floors', 'numberOfStories', 'number_of_stories'],
-      1
-    );
-
-    bedroomsInput.value = getUnitValue(
-      unit,
-      ['bedrooms', 'numberOfRooms', 'number_of_rooms'],
-      1
-    );
-
-    bathroomsInput.value = getUnitValue(
-      unit,
-      ['bathrooms', 'numberOfBathrooms', 'hasBathroom', 'number_of_bathroom'],
-      0
-    );
-
-    sinkInput.value = getUnitValue(
-      unit,
-      ['hasSink', 'has_sink'],
-      false
-    ) ? '1' : '0';
-
-    laundryInput.value = getUnitValue(
-      unit,
-      ['hasLaundryArea', 'has_laundry_area'],
-      false
-    ) ? '1' : '0';
-  }
-
+  // Automatically load rent and due day from the selected unit.
   unitSelect.addEventListener('change', function () {
     const selectedUnit = findUnit(unitSelect.value);
 
@@ -1625,8 +1526,6 @@ async function openTenantForm(tenantId, onSaved) {
     if (rent !== '') rentInput.value = rent;
 
     dueDayInput.value = dueDay;
-
-    fillUnitDetails(selectedUnit);
   });
 
   function closeForm() {
@@ -1661,14 +1560,6 @@ async function openTenantForm(tenantId, onSaved) {
         moveInDate: String(formData.get('moveInDate') || '')
       };
 
-      const unitDetails = {
-        floors: Number(formData.get('floors')),
-        bedrooms: Number(formData.get('bedrooms')),
-        bathrooms: Number(formData.get('bathrooms')),
-        hasSink: formData.get('hasSink') === '1',
-        hasLaundryArea: formData.get('hasLaundryArea') === '1'
-      };
-
       if (!data.name || !data.unitId || !data.moveInDate) {
         alert('Please complete the required fields.');
         return;
@@ -1680,39 +1571,42 @@ async function openTenantForm(tenantId, onSaved) {
         return;
       }
 
-      if (!Number.isInteger(data.dueDay) ||
-          data.dueDay < 1 || data.dueDay > 31) {
+      if (
+        !Number.isInteger(data.dueDay) ||
+        data.dueDay < 1 ||
+        data.dueDay > 31
+      ) {
         alert('Due day must be between 1 and 31.');
         dueDayInput.focus();
         return;
       }
 
-      const numberFields = [
-        { name: 'Floors', value: unitDetails.floors, input: floorsInput },
-        { name: 'Bedrooms', value: unitDetails.bedrooms, input: bedroomsInput },
-        { name: 'Bathrooms', value: unitDetails.bathrooms, input: bathroomsInput }
-      ];
+      // Confirm that the selected unit still exists and is available.
+      const selectedUnit = findUnit(data.unitId);
 
-      for (const field of numberFields) {
-        if (
-          !Number.isInteger(field.value) ||
-          field.value < 0 ||
-          field.value > 99
-        ) {
-          alert(field.name + ' must be a whole number from 0 to 99.');
-          field.input.focus();
-          return;
-        }
+      if (!selectedUnit) {
+        alert('Selected unit was not found. Please refresh and try again.');
+        return;
+      }
+
+      const selectedStatus = String(
+        selectedUnit.status || selectedUnit.occupancy || ''
+      ).toLowerCase().trim();
+
+      if (
+        selectedStatus === 'maintenance' &&
+        String(data.unitId) !== selectedUnitId
+      ) {
+        alert('This unit is under maintenance and cannot accept tenants.');
+        return;
       }
 
       saveButton.disabled = true;
       saveButton.textContent = 'Saving...';
 
       try {
-        // Save apartment details to the selected unit first.
-        await Api.updateUnit(data.unitId, unitDetails);
-
-        // Then save the tenant information.
+        // Save tenant information only.
+        // Apartment details are managed in the Units page.
         if (tenantId) {
           await Api.updateTenant(tenantId, data);
         } else {
@@ -1726,8 +1620,8 @@ async function openTenantForm(tenantId, onSaved) {
         }
 
         alert(tenantId
-          ? 'Tenant and apartment details updated successfully.'
-          : 'Tenant and apartment details added successfully.');
+          ? 'Tenant updated successfully.'
+          : 'Tenant added successfully.');
 
       } catch (error) {
         alert(error.message || 'Unable to save tenant.');
