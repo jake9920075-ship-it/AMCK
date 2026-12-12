@@ -26,7 +26,7 @@ try {
         ORDER BY CAST(unit_number AS UNSIGNED), unit_number
     ")->fetchAll(PDO::FETCH_ASSOC);
 
-    // Get active tenants and their individual rent and due day.
+    // Get active tenants with their individual rent and due day.
     $tenantStmt = $pdo->query("
         SELECT
             t.tenant_id,
@@ -51,7 +51,8 @@ try {
             tenant_id,
             SUM(amount) AS collected
         FROM payments
-        WHERE payment_date BETWEEN :month_start AND :month_end
+        WHERE payment_date >= :month_start
+          AND payment_date < DATE_ADD(:month_end, INTERVAL 1 DAY)
           AND status = 'Paid'
           AND payment_for = 'Monthly Rent'
         GROUP BY tenant_id
@@ -74,13 +75,14 @@ try {
 
     foreach ($tenants as $tenant) {
         $unitId = (int)$tenant['unit_id'];
-
         $tenantsByUnit[$unitId][] = $tenant;
     }
 
     $totalUnits = count($units);
     $occupiedCount = 0;
     $vacantCount = 0;
+
+    // These counts are UNIT counts, not tenant counts.
     $paidCount = 0;
     $overdueCount = 0;
 
@@ -93,17 +95,25 @@ try {
         $unitId = (int)$unit['unit_id'];
 
         if ($unit['status'] !== 'Occupied') {
+            if ($unit['status'] === 'Vacant') {
+                $vacantCount++;
+            }
+            continue;
+        }
+
+        $unitTenants = $tenantsByUnit[$unitId] ?? [];
+
+        if (empty($unitTenants)) {
             $vacantCount++;
             continue;
         }
 
         $occupiedCount++;
 
-        $unitTenants = $tenantsByUnit[$unitId] ?? [];
-
         $unpaidTenants = [];
         $unitUnpaidBalance = 0.0;
         $unitHasOverdue = false;
+        $unitHasPaid = false;
         $unitDueDates = [];
         $unitDueDays = [];
 
@@ -130,18 +140,17 @@ try {
             $tenantCollected = $paidByTenant[$tenantId] ?? 0.0;
 
             if ($tenantCollected > 0) {
-                $paidCount++;
+                $unitHasPaid = true;
                 $collected += $tenantCollected;
                 continue;
             }
 
-            // Due on the due date; overdue starting the next day.
+            // Overdue starts the day after the due date.
             $paymentStatus = $todayString > $dueDate
                 ? 'Overdue'
                 : 'Pending';
 
             if ($paymentStatus === 'Overdue') {
-                $overdueCount++;
                 $unitHasOverdue = true;
             }
 
@@ -167,8 +176,18 @@ try {
             ];
         }
 
-        // Only include units that have unpaid tenants.
-        if (count($unpaidTenants) > 0) {
+        // Count each unit only once.
+        if ($unitHasOverdue) {
+            $overdueCount++;
+        }
+
+        // A unit is fully paid only when all its active tenants paid.
+        if (empty($unpaidTenants) && $unitHasPaid) {
+            $paidCount++;
+        }
+
+        // Include units with unpaid tenants.
+        if (!empty($unpaidTenants)) {
             sort($unitDueDates);
             sort($unitDueDays);
 
@@ -188,7 +207,7 @@ try {
         }
     }
 
-    // Sort unpaid units by highest outstanding balance.
+    // Sort units by highest outstanding balance.
     usort(
         $unpaidUnits,
         static fn(array $a, array $b): int =>
