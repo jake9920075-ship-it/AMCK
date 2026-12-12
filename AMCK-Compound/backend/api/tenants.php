@@ -8,33 +8,39 @@ requireAuth();
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
-$method = $_SERVER['REQUEST_METHOD'] ?? '';
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $action = $_GET['action'] ?? '';
 
 if ($method !== 'GET') {
     requireAdmin();
 }
 
-function tenantRespond(array $data, int $status = 200): void {
+/* -------------------------------------------------------
+   RESPONSE AND INPUT HELPERS
+------------------------------------------------------- */
+
+function tenantRespond(array $data, int $status = 200): void
+{
     http_response_code($status);
     echo json_encode($data);
     exit;
 }
 
-function tenantInput(): array {
+function tenantInput(): array
+{
     $raw = file_get_contents('php://input');
     $data = json_decode($raw ?: '{}', true);
 
     return is_array($data) ? $data : [];
 }
 
-function tenantDueDay(array $row): int {
-    $day = (int)($row['due_day'] ?? 1);
-
-    return max(1, min(31, $day));
+function tenantDueDay(array $row): int
+{
+    return max(1, min(31, (int)($row['due_day'] ?? 1)));
 }
 
-function tenantDateForMonth(int $day): string {
+function tenantDateForMonth(int $day): string
+{
     $today = new DateTimeImmutable('today');
     $first = $today->modify('first day of this month');
     $lastDay = (int)$first->format('t');
@@ -48,7 +54,12 @@ function tenantDateForMonth(int $day): string {
     )->format('Y-m-d');
 }
 
-function tenantPaymentStatus(PDO $pdo, array $tenant): array {
+/* -------------------------------------------------------
+   PAYMENT STATUS
+------------------------------------------------------- */
+
+function tenantPaymentStatus(PDO $pdo, array $tenant): array
+{
     $tenantId = (int)$tenant['tenant_id'];
     $dueDay = tenantDueDay($tenant);
     $dueDate = tenantDateForMonth($dueDay);
@@ -79,9 +90,13 @@ function tenantPaymentStatus(PDO $pdo, array $tenant): array {
     ];
 }
 
-function tenantFormat(PDO $pdo, array $row): array {
+/* -------------------------------------------------------
+   TENANT FORMAT
+------------------------------------------------------- */
+
+function tenantFormat(PDO $pdo, array $row): array
+{
     $payment = tenantPaymentStatus($pdo, $row);
-    $dueDay = tenantDueDay($row);
 
     return [
         'id' => (int)$row['tenant_id'],
@@ -95,13 +110,18 @@ function tenantFormat(PDO $pdo, array $row): array {
         'status' => $row['status'],
         'rent' => (float)$row['monthly_rent'],
         'monthlyRent' => (float)$row['monthly_rent'],
-        'dueDay' => $dueDay,
+        'dueDay' => tenantDueDay($row),
         'dueDate' => $payment['dueDate'],
         'paymentStatus' => $payment['paymentStatus']
     ];
 }
 
-function getTenant(PDO $pdo, int $id): ?array {
+/* -------------------------------------------------------
+   GET ONE TENANT
+------------------------------------------------------- */
+
+function getTenant(PDO $pdo, int $id): ?array
+{
     $stmt = $pdo->prepare("
         SELECT t.*, u.unit_number
         FROM tenants t
@@ -117,27 +137,159 @@ function getTenant(PDO $pdo, int $id): ?array {
     return $row ?: null;
 }
 
+/* -------------------------------------------------------
+   CHECK UNIT
+------------------------------------------------------- */
+
+function tenantUnitExists(PDO $pdo, int $unitId): bool
+{
+    $stmt = $pdo->prepare("
+        SELECT unit_id
+        FROM units
+        WHERE unit_id = ?
+        LIMIT 1
+    ");
+
+    $stmt->execute([$unitId]);
+
+    return (bool)$stmt->fetchColumn();
+}
+
+/* -------------------------------------------------------
+   UPDATE UNIT OCCUPANCY
+------------------------------------------------------- */
+
+function syncTenantUnitStatus(PDO $pdo, int $unitId): void
+{
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*)
+        FROM tenants
+        WHERE unit_id = ?
+          AND status = 'Active'
+    ");
+
+    $stmt->execute([$unitId]);
+
+    $activeTenants = (int)$stmt->fetchColumn();
+
+    $current = $pdo->prepare("
+        SELECT status
+        FROM units
+        WHERE unit_id = ?
+        LIMIT 1
+    ");
+
+    $current->execute([$unitId]);
+
+    $currentStatus = $current->fetchColumn();
+
+    if ($currentStatus === false || $currentStatus === 'Maintenance') {
+        return;
+    }
+
+    if ($activeTenants > 0) {
+        $newStatus = 'Occupied';
+    } else {
+        $newStatus = 'Vacant';
+    }
+
+    $update = $pdo->prepare("
+        UPDATE units
+        SET status = ?
+        WHERE unit_id = ?
+    ");
+
+    $update->execute([$newStatus, $unitId]);
+}
+
+/* -------------------------------------------------------
+   VALIDATE TENANT INPUT
+------------------------------------------------------- */
+
+function validateTenantInput(array $data): array
+{
+    $name = trim((string)($data['name'] ?? ''));
+    $mobile = trim((string)($data['mobile'] ?? ''));
+    $email = trim((string)($data['email'] ?? ''));
+    $unitId = (int)($data['unitId'] ?? 0);
+
+    $rent = $data['rent'] ?? $data['monthlyRent'] ?? 0;
+    $dueDay = filter_var(
+        $data['dueDay'] ?? null,
+        FILTER_VALIDATE_INT
+    );
+
+    if (
+        $name === '' ||
+        $mobile === '' ||
+        $email === '' ||
+        $unitId < 1
+    ) {
+        tenantRespond([
+            'error' => 'Please complete all tenant fields.'
+        ], 422);
+    }
+
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        tenantRespond([
+            'error' => 'Enter a valid email address.'
+        ], 422);
+    }
+
+    if (!is_numeric($rent) || !is_finite((float)$rent) || (float)$rent <= 0) {
+        tenantRespond([
+            'error' => 'Enter a valid monthly rent greater than zero.'
+        ], 422);
+    }
+
+    if ($dueDay === false || $dueDay < 1 || $dueDay > 31) {
+        tenantRespond([
+            'error' => 'Enter a valid due day between 1 and 31.'
+        ], 422);
+    }
+
+    return [
+        'name' => $name,
+        'mobile' => $mobile,
+        'email' => $email,
+        'unitId' => $unitId,
+        'rent' => (float)$rent,
+        'dueDay' => $dueDay
+    ];
+}
+
+/* -------------------------------------------------------
+   MAIN API
+------------------------------------------------------- */
+
 try {
-    // Use the $pdo connection created by config/db.php.
     global $pdo;
 
     if (!$pdo instanceof PDO) {
-        tenantRespond(['error' => 'Database connection unavailable.'], 500);
+        tenantRespond([
+            'error' => 'Database connection unavailable.'
+        ], 500);
     }
 
     /* GET TENANTS */
+
     if ($method === 'GET') {
+
         if ($action === 'get' || isset($_GET['id'])) {
             $id = (int)($_GET['id'] ?? 0);
 
             if ($id < 1) {
-                tenantRespond(['error' => 'Valid tenant ID required.'], 400);
+                tenantRespond([
+                    'error' => 'Valid tenant ID required.'
+                ], 400);
             }
 
             $row = getTenant($pdo, $id);
 
             if (!$row) {
-                tenantRespond(['error' => 'Tenant not found.'], 404);
+                tenantRespond([
+                    'error' => 'Tenant not found.'
+                ], 404);
             }
 
             tenantRespond(tenantFormat($pdo, $row));
@@ -160,64 +312,46 @@ try {
     }
 
     /* ADD TENANT */
+
     if ($method === 'POST') {
-        $data = tenantInput();
+        $data = validateTenantInput(tenantInput());
 
-        $name = trim((string)($data['name'] ?? ''));
-        $mobile = trim((string)($data['mobile'] ?? ''));
-        $email = trim((string)($data['email'] ?? ''));
-        $unitId = (int)($data['unitId'] ?? 0);
-        $rent = (float)($data['rent'] ?? $data['monthlyRent'] ?? 0);
-        $dueDay = (int)($data['dueDay'] ?? 0);
-
-        if ($name === '' || $mobile === '' || $email === '' || $unitId < 1) {
-            tenantRespond(['error' => 'Please complete all tenant fields.'], 422);
+        if (!tenantUnitExists($pdo, $data['unitId'])) {
+            tenantRespond([
+                'error' => 'Selected unit does not exist.'
+            ], 404);
         }
 
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            tenantRespond(['error' => 'Enter a valid email address.'], 422);
-        }
-
-        if ($rent < 0 || $dueDay < 1 || $dueDay > 31) {
-            tenantRespond(['error' => 'Enter a valid rent and due day (1-31).'], 422);
-        }
-
-        $unitCheck = $pdo->prepare("
-            SELECT unit_id
-            FROM units
-            WHERE unit_id = ?
-            LIMIT 1
-        ");
-
-        $unitCheck->execute([$unitId]);
-
-        if (!$unitCheck->fetch()) {
-            tenantRespond(['error' => 'Selected unit does not exist.'], 404);
-        }
+        $pdo->beginTransaction();
 
         $stmt = $pdo->prepare("
-            INSERT INTO tenants
-                (unit_id, full_name, phone, email, monthly_rent, due_day,
-                 move_in_date, status)
+            INSERT INTO tenants (
+                unit_id,
+                full_name,
+                phone,
+                email,
+                monthly_rent,
+                due_day,
+                move_in_date,
+                status
+            )
             VALUES (?, ?, ?, ?, ?, ?, CURDATE(), 'Active')
         ");
 
         $stmt->execute([
-            $unitId,
-            $name,
-            $mobile,
-            $email,
-            $rent,
-            $dueDay
+            $data['unitId'],
+            $data['name'],
+            $data['mobile'],
+            $data['email'],
+            $data['rent'],
+            $data['dueDay']
         ]);
 
         $id = (int)$pdo->lastInsertId();
 
-        $pdo->prepare("
-            UPDATE units
-            SET status = 'Occupied'
-            WHERE unit_id = ?
-        ")->execute([$unitId]);
+        syncTenantUnitStatus($pdo, $data['unitId']);
+
+        $pdo->commit();
 
         $row = getTenant($pdo, $id);
 
@@ -230,51 +364,41 @@ try {
     }
 
     /* UPDATE TENANT */
+
     if ($method === 'PUT') {
-        $data = tenantInput();
-        $id = (int)($_GET['id'] ?? $data['id'] ?? 0);
+        $data = validateTenantInput(tenantInput());
+
+        $id = (int)($_GET['id'] ?? ($_GET['tenant_id'] ?? 0));
 
         if ($id < 1) {
-            tenantRespond(['error' => 'Valid tenant ID required.'], 400);
+            $input = tenantInput();
+            $id = (int)($input['id'] ?? $input['tenantId'] ?? 0);
+            $data = validateTenantInput($input);
+        }
+
+        if ($id < 1) {
+            tenantRespond([
+                'error' => 'Valid tenant ID required.'
+            ], 400);
         }
 
         $old = getTenant($pdo, $id);
 
         if (!$old) {
-            tenantRespond(['error' => 'Tenant not found.'], 404);
+            tenantRespond([
+                'error' => 'Tenant not found.'
+            ], 404);
         }
 
-        $name = trim((string)($data['name'] ?? ''));
-        $mobile = trim((string)($data['mobile'] ?? ''));
-        $email = trim((string)($data['email'] ?? ''));
-        $unitId = (int)($data['unitId'] ?? 0);
-        $rent = (float)($data['rent'] ?? $data['monthlyRent'] ?? 0);
-        $dueDay = (int)($data['dueDay'] ?? 0);
-
-        if ($name === '' || $mobile === '' || $email === '' || $unitId < 1) {
-            tenantRespond(['error' => 'Please complete all tenant fields.'], 422);
+        if (!tenantUnitExists($pdo, $data['unitId'])) {
+            tenantRespond([
+                'error' => 'Selected unit does not exist.'
+            ], 404);
         }
 
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            tenantRespond(['error' => 'Enter a valid email address.'], 422);
-        }
+        $oldUnitId = (int)$old['unit_id'];
 
-        if ($rent < 0 || $dueDay < 1 || $dueDay > 31) {
-            tenantRespond(['error' => 'Enter a valid rent and due day (1-31).'], 422);
-        }
-
-        $unitCheck = $pdo->prepare("
-            SELECT unit_id
-            FROM units
-            WHERE unit_id = ?
-            LIMIT 1
-        ");
-
-        $unitCheck->execute([$unitId]);
-
-        if (!$unitCheck->fetch()) {
-            tenantRespond(['error' => 'Selected unit does not exist.'], 404);
-        }
+        $pdo->beginTransaction();
 
         $stmt = $pdo->prepare("
             UPDATE tenants
@@ -289,22 +413,22 @@ try {
         ");
 
         $stmt->execute([
-            $unitId,
-            $name,
-            $mobile,
-            $email,
-            $rent,
-            $dueDay,
+            $data['unitId'],
+            $data['name'],
+            $data['mobile'],
+            $data['email'],
+            $data['rent'],
+            $data['dueDay'],
             $id
         ]);
 
-        if ((int)$old['unit_id'] !== $unitId) {
-            $pdo->prepare("
-                UPDATE units
-                SET status = 'Occupied'
-                WHERE unit_id = ?
-            ")->execute([$unitId]);
+        syncTenantUnitStatus($pdo, $oldUnitId);
+
+        if ($oldUnitId !== $data['unitId']) {
+            syncTenantUnitStatus($pdo, $data['unitId']);
         }
+
+        $pdo->commit();
 
         $row = getTenant($pdo, $id);
 
@@ -316,19 +440,41 @@ try {
     }
 
     /* MARK TENANT AS MOVED OUT */
+
     if ($method === 'DELETE') {
         $id = (int)($_GET['id'] ?? 0);
 
-        if ($id < 1 || !getTenant($pdo, $id)) {
-            tenantRespond(['error' => 'Tenant not found.'], 404);
+        if ($id < 1) {
+            tenantRespond([
+                'error' => 'Valid tenant ID required.'
+            ], 400);
         }
 
-        $pdo->prepare("
+        $old = getTenant($pdo, $id);
+
+        if (!$old) {
+            tenantRespond([
+                'error' => 'Tenant not found.'
+            ], 404);
+        }
+
+        $unitId = (int)$old['unit_id'];
+
+        $pdo->beginTransaction();
+
+        $stmt = $pdo->prepare("
             UPDATE tenants
-            SET status = 'Moved Out',
+            SET
+                status = 'Moved Out',
                 move_out_date = CURDATE()
             WHERE tenant_id = ?
-        ")->execute([$id]);
+        ");
+
+        $stmt->execute([$id]);
+
+        syncTenantUnitStatus($pdo, $unitId);
+
+        $pdo->commit();
 
         tenantRespond([
             'success' => true,
@@ -336,9 +482,16 @@ try {
         ]);
     }
 
-    tenantRespond(['error' => 'Method not allowed.'], 405);
+    tenantRespond([
+        'error' => 'Method not allowed.'
+    ], 405);
 
 } catch (Throwable $e) {
+
+    if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+
     error_log('Tenants API error: ' . $e->getMessage());
 
     tenantRespond([
