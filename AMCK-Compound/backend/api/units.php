@@ -28,7 +28,7 @@ function getStatus(string $status): string {
 }
 
 function validNumber(mixed $value): int {
-    return max(0, (int)$value);
+    return max(0, min(99, (int)$value));
 }
 
 function yesNoValue(mixed $value): int {
@@ -109,7 +109,6 @@ function hydrateUnit(
     array $payment = []
 ): array {
     $status = strtolower(trim((string)$unit['status']));
-
     $lastPaidOn = $payment['last_paid_on'] ?? null;
 
     $rent = 0.0;
@@ -148,7 +147,6 @@ function hydrateUnit(
             );
 
             $dueDates[] = $due->format('Y-m-d');
-
             $statuses[] = $today > $due ? 'Overdue' : 'Due';
 
             $balance += (float)($tenant['monthlyRent'] ?? 0);
@@ -190,7 +188,7 @@ function hydrateUnit(
         'numberOfRooms' => (int)$unit['number_of_rooms'],
 
         'hasSink' => (bool)$unit['has_sink'],
-        'hasBathroom' => (bool)$unit['has_bathroom'],
+        'hasBathroom' => (int)$unit['has_bathroom'],
         'hasLaundryArea' => (bool)$unit['has_laundry_area'],
 
         'status' => $unit['status'],
@@ -214,7 +212,6 @@ function findUnit(PDO $pdo, int $id): array|false {
 /* GET */
 if ($method === 'GET') {
     $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
-
     $groupedTenants = loadTenantsGrouped($pdo);
 
     if ($id > 0) {
@@ -245,7 +242,6 @@ if ($method === 'GET') {
 
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $unit) {
         $unitId = (int)$unit['unit_id'];
-
         $payment = loadUnitPaymentSummary($pdo, $unitId);
 
         $units[] = hydrateUnit(
@@ -288,8 +284,8 @@ if ($method === 'POST') {
 
     $floors = validNumber($data['floors'] ?? 1);
     $bedrooms = validNumber($data['bedrooms'] ?? 1);
+    $bathrooms = validNumber($data['bathrooms'] ?? 0);
 
-    $bathrooms = yesNoValue($data['bathrooms'] ?? 0);
     $hasSink = yesNoValue($data['hasSink'] ?? 0);
     $hasLaundry = yesNoValue($data['hasLaundryArea'] ?? 0);
 
@@ -412,7 +408,7 @@ if ($method === 'PUT' || $method === 'PATCH') {
         );
 
         $bathrooms = array_key_exists('bathrooms', $data)
-            ? yesNoValue($data['bathrooms'])
+            ? validNumber($data['bathrooms'])
             : (int)$unit['has_bathroom'];
 
         $hasSink = array_key_exists('hasSink', $data)
