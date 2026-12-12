@@ -229,26 +229,24 @@
     return request('DELETE', 'tenants', { id: id });
   }
 
-  /* Mark an individual tenant as paid */
-  async function markPaid(tenantId, unitId) {
-    if (!tenantId) {
-      throw new Error('A valid tenant ID is required.');
+  /* Mark a unit's rent as paid for this month */
+  async function markPaid(unitId) {
+    if (!unitId) {
+      throw new Error('A valid unit ID is required.');
     }
 
     const paymentResult = await request(
       'POST',
       'payments',
-      { tenantId: tenantId }
+      { unitId: unitId }
     );
 
     // Preserve the existing tenant profile link workflow.
-    if (unitId) {
-      try {
-        paymentResult.profileLink = await generateProfileLink(unitId);
-      } catch (error) {
-        console.error('Profile link generation error:', error);
-        paymentResult.profileLink = null;
-      }
+    try {
+      paymentResult.profileLink = await generateProfileLink(unitId);
+    } catch (error) {
+      console.error('Profile link generation error:', error);
+      paymentResult.profileLink = null;
     }
 
     return paymentResult;
