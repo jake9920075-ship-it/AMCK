@@ -10,7 +10,6 @@ header('Content-Type: application/json; charset=utf-8');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-/* Only administrators can add, edit, or remove tenants. */
 if ($method !== 'GET') {
     requireAdmin();
 }
@@ -39,20 +38,23 @@ function getNextDueDate(
     int $dueDay,
     DateTimeImmutable $date
 ): string {
-    $nextMonth = $date->modify('first day of next month');
-
-    return getMonthlyDueDate($dueDay, $nextMonth);
+    return getMonthlyDueDate(
+        $dueDay,
+        $date->modify('first day of next month')
+    );
 }
 
 try {
 
-    /* GET: Retrieve payment history */
+    /* GET: Payment history */
     if ($method === 'GET') {
         $unitId = (int)($_GET['unitId'] ?? 0);
+        $tenantId = (int)($_GET['tenantId'] ?? 0);
 
         $sql = "
             SELECT
                 p.payment_id AS id,
+                p.tenant_id,
                 u.unit_id,
                 u.unit_number,
                 t.full_name AS tenant_name,
@@ -69,10 +71,19 @@ try {
                 ON t.tenant_id = p.tenant_id
             LEFT JOIN units u
                 ON u.unit_id = t.unit_id
+            WHERE 1 = 1
         ";
 
+        $params = [];
+
         if ($unitId > 0) {
-            $sql .= " WHERE u.unit_id = :unit_id";
+            $sql .= " AND u.unit_id = :unit_id";
+            $params['unit_id'] = $unitId;
+        }
+
+        if ($tenantId > 0) {
+            $sql .= " AND t.tenant_id = :tenant_id";
+            $params['tenant_id'] = $tenantId;
         }
 
         $sql .= "
@@ -80,12 +91,7 @@ try {
         ";
 
         $stmt = $pdo->prepare($sql);
-
-        if ($unitId > 0) {
-            $stmt->execute(['unit_id' => $unitId]);
-        } else {
-            $stmt->execute();
-        }
+        $stmt->execute($params);
 
         $payments = [];
 
@@ -94,11 +100,13 @@ try {
 
             $payments[] = [
                 'id' => (int)$p['id'],
+                'tenantId' => (int)$p['tenant_id'],
                 'unitId' => $p['unit_id'] !== null
                     ? (int)$p['unit_id']
                     : null,
                 'unitNumber' => $p['unit_number'] ?? '',
                 'tenants' => $p['tenant_name'],
+                'tenantName' => $p['tenant_name'],
                 'amount' => (float)$p['amount'],
                 'dueDate' => $p['payment_date'],
                 'paidOn' => $p['payment_date'],
@@ -117,87 +125,96 @@ try {
         paymentRespond(['payments' => $payments]);
     }
 
-    /* POST: Mark unit rent as paid */
+    /* POST: Mark an individual tenant as paid */
     if ($method === 'POST') {
         $data = readJsonInput();
 
-        $unitId = (int)(
-            $data['unitId'] ?? $data['unit_id'] ?? 0
+        $tenantId = (int)(
+            $data['tenantId']
+            ?? $data['tenant_id']
+            ?? 0
         );
 
-        if ($unitId <= 0) {
+        if ($tenantId <= 0) {
             paymentRespond([
-                'error' => 'A valid unit ID is required.'
+                'error' => 'A valid tenant ID is required.'
             ], 400);
         }
 
         $pdo->beginTransaction();
 
-        $unitStmt = $pdo->prepare("
-            SELECT unit_id, unit_number, monthly_rent, status
-            FROM units
-            WHERE unit_id = :id
+        $tenantStmt = $pdo->prepare("
+            SELECT
+                t.tenant_id,
+                t.unit_id,
+                t.full_name,
+                t.email,
+                t.monthly_rent,
+                t.due_day,
+                u.unit_number,
+                u.status AS unit_status
+            FROM tenants t
+            INNER JOIN units u
+                ON u.unit_id = t.unit_id
+            WHERE t.tenant_id = :tenant_id
+              AND t.status = 'Active'
             LIMIT 1
             FOR UPDATE
         ");
 
-        $unitStmt->execute(['id' => $unitId]);
+        $tenantStmt->execute([
+            'tenant_id' => $tenantId
+        ]);
 
-        $unit = $unitStmt->fetch(PDO::FETCH_ASSOC);
+        $tenant = $tenantStmt->fetch(PDO::FETCH_ASSOC);
 
-        if (!$unit) {
+        if (!$tenant) {
             $pdo->rollBack();
 
             paymentRespond([
-                'error' => 'Unit not found.'
+                'error' => 'Active tenant not found.'
             ], 404);
         }
 
         if (
-            strcasecmp(trim((string)$unit['status']), 'Occupied') !== 0
+            strcasecmp(
+                trim((string)$tenant['unit_status']),
+                'Occupied'
+            ) !== 0
         ) {
             $pdo->rollBack();
 
             paymentRespond([
-                'error' => 'Only occupied units can be marked as paid.'
+                'error' => 'The tenant unit is not occupied.'
             ], 400);
         }
 
-        $tenantStmt = $pdo->prepare("
-            SELECT tenant_id, full_name, email, move_in_date
-            FROM tenants
-            WHERE unit_id = :unit_id
-            ORDER BY tenant_id ASC
-        ");
+        $amount = round((float)$tenant['monthly_rent'], 2);
+        $dueDay = (int)$tenant['due_day'];
 
-        $tenantStmt->execute(['unit_id' => $unitId]);
-
-        $tenants = $tenantStmt->fetchAll(PDO::FETCH_ASSOC);
-
-        if (!$tenants) {
+        if (!is_finite($amount) || $amount <= 0) {
             $pdo->rollBack();
 
             paymentRespond([
-                'error' => 'No tenant is assigned to this unit. Check the tenant unit_id in the database.'
+                'error' => 'This tenant does not have a valid monthly rent. Edit the tenant and enter the rent amount first.'
+            ], 400);
+        }
+
+        if ($dueDay < 1 || $dueDay > 31) {
+            $pdo->rollBack();
+
+            paymentRespond([
+                'error' => 'This tenant has an invalid due day. Set a due day from 1 to 31.'
             ], 400);
         }
 
         $today = new DateTimeImmutable('today');
         $todayString = $today->format('Y-m-d');
 
-        $amount = round((float)$unit['monthly_rent'], 2);
+        $monthStart = $today->format('Y-m-01');
+        $monthEnd = $today->format('Y-m-t');
 
-        if ($amount <= 0) {
-            $pdo->rollBack();
-
-            paymentRespond([
-                'error' => 'The unit does not have a valid monthly rent.'
-            ], 400);
-        }
-
-        $primaryTenant = $tenants[0];
-
-        /* Prevent duplicate monthly rent payments */
+        /* Prevent duplicate payment for this tenant this month */
         $duplicateStmt = $pdo->prepare("
             SELECT payment_id
             FROM payments
@@ -209,34 +226,26 @@ try {
         ");
 
         $duplicateStmt->execute([
-            'tenant_id' => $primaryTenant['tenant_id'],
-            'month_start' => $today->format('Y-m-01'),
-            'month_end' => $today->format('Y-m-t')
+            'tenant_id' => $tenantId,
+            'month_start' => $monthStart,
+            'month_end' => $monthEnd
         ]);
 
         if ($duplicateStmt->fetch()) {
             $pdo->rollBack();
 
             paymentRespond([
-                'error' => 'This unit already has a paid record for this month.'
+                'error' => 'This tenant already has a paid record for this month.'
             ], 409);
-        }
-
-        /* Determine the unit's monthly due day */
-        $dueDay = 1;
-
-        if (!empty($primaryTenant['move_in_date'])) {
-            $moveIn = new DateTimeImmutable(
-                (string)$primaryTenant['move_in_date']
-            );
-
-            $dueDay = (int)$moveIn->format('d');
         }
 
         $dueDate = getMonthlyDueDate($dueDay, $today);
         $nextDue = getNextDueDate($dueDay, $today);
 
-        /* Save one full-unit rent payment */
+        $paymentMethod = trim(
+            (string)($data['paymentMethod'] ?? 'Cash')
+        );
+
         $insert = $pdo->prepare("
             INSERT INTO payments (
                 tenant_id,
@@ -260,12 +269,10 @@ try {
         ");
 
         $insert->execute([
-            'tenant_id' => $primaryTenant['tenant_id'],
+            'tenant_id' => $tenantId,
             'amount' => $amount,
             'payment_date' => $todayString,
-            'payment_method' => trim(
-                (string)($data['paymentMethod'] ?? 'Cash')
-            ),
+            'payment_method' => $paymentMethod,
             'reference_number' => $data['referenceNumber'] ?? null,
             'notes' => $data['notes'] ?? null
         ]);
@@ -274,48 +281,35 @@ try {
 
         $pdo->commit();
 
-        /* Send receipt to every tenant assigned to the unit */
+        /* Send receipt only to the tenant who paid */
+        $email = trim((string)($tenant['email'] ?? ''));
+
         $emailsSent = 0;
         $emailsFailed = 0;
         $emailDetails = [];
 
-        foreach ($tenants as $tenant) {
-            $email = trim((string)($tenant['email'] ?? ''));
-
-            if (
-                $email === '' ||
-                !filter_var($email, FILTER_VALIDATE_EMAIL)
-            ) {
-                $emailsFailed++;
-
-                $emailDetails[] = [
-                    'tenant' => $tenant['full_name'],
-                    'status' => 'No valid email address'
-                ];
-
-                continue;
-            }
-
+        if (
+            $email !== '' &&
+            filter_var($email, FILTER_VALIDATE_EMAIL)
+        ) {
             try {
                 $sent = sendReceipt(
                     $email,
                     (string)$tenant['full_name'],
-                    (string)$unit['unit_number'],
+                    (string)$tenant['unit_number'],
                     $amount,
                     $dueDate,
                     $nextDue
                 );
 
                 if ($sent) {
-                    $emailsSent++;
-
+                    $emailsSent = 1;
                     $emailDetails[] = [
                         'tenant' => $tenant['full_name'],
                         'status' => 'Sent'
                     ];
                 } else {
-                    $emailsFailed++;
-
+                    $emailsFailed = 1;
                     $emailDetails[] = [
                         'tenant' => $tenant['full_name'],
                         'status' => 'Failed'
@@ -327,29 +321,34 @@ try {
                     'Receipt email error: ' . $mailError->getMessage()
                 );
 
-                $emailsFailed++;
-
+                $emailsFailed = 1;
                 $emailDetails[] = [
                     'tenant' => $tenant['full_name'],
                     'status' => 'Failed'
                 ];
             }
+        } else {
+            $emailsFailed = 1;
+            $emailDetails[] = [
+                'tenant' => $tenant['full_name'],
+                'status' => 'No valid email address'
+            ];
         }
 
         paymentRespond([
             'payment' => [
                 'id' => $paymentId,
-                'unitId' => $unitId,
-                'unitNumber' => $unit['unit_number'],
-                'tenants' => implode(
-                    ', ',
-                    array_column($tenants, 'full_name')
-                ),
+                'tenantId' => $tenantId,
+                'unitId' => (int)$tenant['unit_id'],
+                'unitNumber' => $tenant['unit_number'],
+                'tenants' => $tenant['full_name'],
+                'tenantName' => $tenant['full_name'],
                 'amount' => $amount,
                 'dueDate' => $dueDate,
                 'paidOn' => $todayString,
                 'paymentDate' => $todayString,
                 'paymentFor' => 'Monthly Rent',
+                'paymentMethod' => $paymentMethod,
                 'status' => 'Paid',
                 'createdAt' => (int)(microtime(true) * 1000)
             ],
@@ -357,7 +356,7 @@ try {
             'emailsSent' => $emailsSent,
             'emailsFailed' => $emailsFailed,
             'emailDetails' => $emailDetails,
-            'message' => 'Payment recorded successfully.'
+            'message' => 'Tenant payment recorded successfully.'
         ], 201);
     }
 
