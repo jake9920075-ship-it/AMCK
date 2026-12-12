@@ -242,15 +242,36 @@
     );
 
     // Preserve the existing tenant profile link workflow.
-    try {
-      paymentResult.profileLink = await generateProfileLink(unitId);
-    } catch (error) {
-      console.error('Profile link generation error:', error);
-      paymentResult.profileLink = null;
-    }
-
-    return paymentResult;
+    
+async function markPaid(unitId) {
+  if (!unitId) {
+    throw new Error('A valid unit ID is required.');
   }
+
+  // Generate the tenant profile link before sending the payment request.
+  let profileLink = '';
+
+  try {
+    profileLink = await generateProfileLink(unitId);
+  } catch (error) {
+    console.error('Profile link generation error:', error);
+  }
+
+  // Send the profile link together with the payment request.
+  const paymentResult = await request(
+    'POST',
+    'payments',
+    {
+      unitId: unitId,
+      profileLink: profileLink
+    }
+  );
+
+  paymentResult.profileLink = profileLink || null;
+
+  return paymentResult;
+}
+
 
   async function getPayments(unitId) {
     return (await request(
