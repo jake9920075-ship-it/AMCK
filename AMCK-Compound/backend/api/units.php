@@ -167,7 +167,7 @@ function hydrateUnit(
 
         'floors' => (int)$unit['number_of_stories'],
         'bedrooms' => (int)$unit['number_of_rooms'],
-        'bathrooms' => (int)$unit['has_bathroom'],
+        'bathrooms' => (int)$unit['number_of_bathroom'],
 
         'notes' => $unit['description'] ?? '',
 
