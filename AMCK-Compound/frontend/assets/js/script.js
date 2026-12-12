@@ -1407,24 +1407,45 @@ function initUnits() {
     });
   }
 
-  function initTenants() {
-    const list = document.getElementById('tenants-list');
-    const state = { search: '' };
+  
+function initTenants() {
+  const list = document.getElementById('tenants-list');
+  const addButton = document.getElementById('add-tenant');
+  const searchInput = document.getElementById('tenant-search');
+  const state = { search: '' };
 
-    async function render() {
-      const all = await Api.getTenants();
+  if (!list) return;
+
+  async function render() {
+    try {
+      const response = await Api.getTenants();
+
+      // Ensure the API response is an array.
+      const all = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.tenants)
+          ? response.tenants
+          : [];
+
       const term = state.search.trim().toLowerCase();
+
       const rows = all.filter(function (t) {
-        return !term || String(t.name).toLowerCase().indexOf(term) !== -1;
+        return String(t.name || '')
+          .toLowerCase()
+          .includes(term);
       });
 
       let content = '';
+
       if (rows.length) {
         content = '<div class="list">' + rows.map(function (t) {
           return '<button type="button" class="list-row" data-id="' + esc(t.id) + '">' +
-            '<span class="avatar" aria-hidden="true">' + esc(String(t.name).charAt(0).toUpperCase()) + '</span>' +
-            '<span class="grow">' + esc(t.name) + '</span>' +
-            badge(t.paymentStatus) + '</button>';
+            '<span class="avatar" aria-hidden="true">' +
+              esc(String(t.name || '?').charAt(0).toUpperCase()) +
+            '</span>' +
+            '<span class="grow">' + esc(t.name || 'Unnamed Tenant') + '</span>' +
+            badge(t.paymentStatus || 'Due') +
+            '</button>';
         }).join('') + '</div>';
       } else {
         content = all.length
@@ -1433,23 +1454,40 @@ function initUnits() {
       }
 
       list.innerHTML = content;
+
+    } catch (error) {
+      console.error('Tenants loading error:', error);
+
+      list.innerHTML = emptyState(
+        'Unable to load tenants',
+        'Please check your login and try again.'
+      );
     }
-
-    list.addEventListener('click', function (e) {
-      const row = e.target.closest('.list-row');
-      if (row) openTenantDetails(row.dataset.id, render);
-    });
-
-    document.getElementById('add-tenant').addEventListener('click', function () {
-    openTenantForm(null, render);
-});
-    document.getElementById('tenant-search').addEventListener('input', function (e) {
-    state.search = e.target.value;
-    render();
-});
-
-render();
   }
+
+  list.addEventListener('click', function (e) {
+    const row = e.target.closest('.list-row');
+
+    if (row) {
+      openTenantDetails(row.dataset.id, render);
+    }
+  });
+
+  if (addButton) {
+    addButton.addEventListener('click', function () {
+      openTenantForm(null, render);
+    });
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', function (e) {
+      state.search = e.target.value;
+      render();
+    });
+  }
+
+  render();
+}
 
   async function openRentForm(unitId, done) {
     const unit = await Api.getUnit(unitId);
