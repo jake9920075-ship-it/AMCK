@@ -46,11 +46,21 @@
     });
   }
 
-  function ordinal(n) {
-    const suffixes = ['th', 'st', 'nd', 'rd'];
-    const v = Number(n) % 100;
-    return n + (suffixes[(v - 20) % 10] || suffixes[v] || suffixes[0]);
+  
+function ordinal(n) {
+  const day = Number(n);
+
+  if (!Number.isFinite(day) || day < 1 || day > 31) {
+    return '1st';
   }
+
+  const suffix =
+    day % 100 >= 11 && day % 100 <= 13
+      ? 'th'
+      : ({ 1: 'st', 2: 'nd', 3: 'rd' }[day % 10] || 'th');
+
+  return day + suffix;
+}
 
   function value(v) {
     return v === null || v === undefined || v === '' ? '-' : esc(v);
