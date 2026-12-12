@@ -180,21 +180,33 @@
     return request('DELETE', 'units', { ids: ids });
   }
 
-  async getTenants() {
+  // Get all tenants. Supports both array and object API responses.
+  async function getTenants() {
     const response = await request('GET', 'tenants');
 
-    return Array.isArray(response)
-        ? response
-        : (response.tenants || []);
-},
+    console.log('TENANTS API RESPONSE:', response);
+
+    if (Array.isArray(response)) {
+      return response;
+    }
+
+    if (response && Array.isArray(response.tenants)) {
+      return response.tenants;
+    }
+
+    return [];
+  }
+
   async function getTenant(id) {
     try {
-      return (await request(
+      const response = await request(
         'GET',
         'tenants',
         undefined,
         { id: id }
-      )).tenant;
+      );
+
+      return response.tenant;
     } catch (error) {
       if (error.status === 404) return null;
       throw error;
