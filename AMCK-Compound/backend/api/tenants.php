@@ -48,10 +48,14 @@ function computePaymentStatus(array $tenant, array $paidUnitIds): ?string {
     }
 
     $today = new DateTimeImmutable('today');
-    $dueDay = 1;
+    $dueDay = (int)($tenant['due_day'] ?? 0);
 
-    if (!empty($tenant['move_in_date'])) {
+    if ($dueDay < 1 && !empty($tenant['move_in_date'])) {
         $dueDay = (int)(new DateTimeImmutable((string)$tenant['move_in_date']))->format('d');
+    }
+
+    if ($dueDay < 1) {
+        $dueDay = 1;
     }
 
     $dueDay = min(max(1, $dueDay), (int)$today->format('t'));
@@ -74,6 +78,9 @@ function tenantFormat(array $tenant, ?array $unit, ?string $paymentStatus = null
         'moveInDate' => $tenant['move_in_date'],
         'moveOutDate' => $tenant['move_out_date'],
         'status' => $tenant['status'],
+        'rent' => (float)($tenant['monthly_rent'] ?? 0),
+        'monthlyRent' => (float)($tenant['monthly_rent'] ?? 0),
+        'dueDay' => (int)($tenant['due_day'] ?? 1),
         'paymentStatus' => $paymentStatus,
         'balance' => 0
     ];
@@ -178,6 +185,8 @@ try {
         $phone = trim((string)($data['mobile'] ?? $data['phone'] ?? ''));
         $email = trim((string)($data['email'] ?? ''));
         $unitId = (int)($data['unitId'] ?? 0);
+        $rent = (float)($data['rent'] ?? $data['monthlyRent'] ?? 0);
+        $dueDay = (int)($data['dueDay'] ?? 1);
 
         if ($name === '') {
             tenantRespond(['error' => 'Tenant name is required.'], 400);
@@ -193,6 +202,14 @@ try {
 
         if ($unitId <= 0) {
             tenantRespond(['error' => 'Select a unit for this tenant.'], 400);
+        }
+
+        if ($rent < 0) {
+            tenantRespond(['error' => 'Rent cannot be negative.'], 400);
+        }
+
+        if ($dueDay < 1 || $dueDay > 31) {
+            tenantRespond(['error' => 'Due day must be between 1 and 31.'], 400);
         }
 
         $unitCheck = $pdo->prepare("
@@ -226,6 +243,8 @@ try {
                 phone,
                 email,
                 move_in_date,
+                monthly_rent,
+                due_day,
                 status
             ) VALUES (
                 :unit_id,
@@ -233,6 +252,8 @@ try {
                 :phone,
                 :email,
                 :move_in_date,
+                :monthly_rent,
+                :due_day,
                 'Active'
             )
         ");
@@ -242,7 +263,9 @@ try {
             'full_name' => $name,
             'phone' => $phone !== '' ? $phone : null,
             'email' => $email !== '' ? $email : null,
-            'move_in_date' => $moveInDate
+            'move_in_date' => $moveInDate,
+            'monthly_rent' => $rent,
+            'due_day' => $dueDay
         ]);
 
         $id = (int)$pdo->lastInsertId();
@@ -284,6 +307,16 @@ try {
         $unitId = array_key_exists('unitId', $data)
             ? (int)$data['unitId']
             : (int)$existing['unit_id'];
+        $rent = (float)($data['rent'] ?? $data['monthlyRent'] ?? $existing['monthly_rent'] ?? 0);
+        $dueDay = (int)($data['dueDay'] ?? $existing['due_day'] ?? 1);
+
+        if ($rent < 0) {
+            tenantRespond(['error' => 'Rent cannot be negative.'], 400);
+        }
+
+        if ($dueDay < 1 || $dueDay > 31) {
+            tenantRespond(['error' => 'Due day must be between 1 and 31.'], 400);
+        }
 
         if ($name === '') {
             tenantRespond(['error' => 'Tenant name is required.'], 400);
@@ -337,7 +370,9 @@ try {
                 full_name = :full_name,
                 phone = :phone,
                 email = :email,
-                move_in_date = :move_in_date
+                move_in_date = :move_in_date,
+                monthly_rent = :monthly_rent,
+                due_day = :due_day
             WHERE tenant_id = :id
         ");
 
@@ -347,6 +382,8 @@ try {
             'phone' => $phone !== '' ? $phone : null,
             'email' => $email !== '' ? $email : null,
             'move_in_date' => $moveInDate,
+            'monthly_rent' => $rent,
+            'due_day' => $dueDay,
             'id' => $id
         ]);
 
