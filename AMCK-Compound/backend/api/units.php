@@ -188,7 +188,7 @@ function hydrateUnit(
         'numberOfRooms' => (int)$unit['number_of_rooms'],
 
         'hasSink' => (bool)$unit['has_sink'],
-        'hasBathroom' => (int)$unit['has_bathroom'],
+        'hasBathroom' => (int)$unit['number_of_bathroom'],
         'hasLaundryArea' => (bool)$unit['has_laundry_area'],
 
         'status' => $unit['status'],
@@ -297,8 +297,8 @@ if ($method === 'POST') {
             unit_number,
             number_of_stories,
             number_of_rooms,
+            number_of_bathroom,
             has_sink,
-            has_bathroom,
             has_laundry_area,
             monthly_rent,
             due_day,
@@ -308,8 +308,8 @@ if ($method === 'POST') {
             :number,
             :stories,
             :rooms,
-            :sink,
             :bathroom,
+            :sink,
             :laundry,
             0,
             1,
@@ -322,8 +322,8 @@ if ($method === 'POST') {
         'number' => $number,
         'stories' => $floors,
         'rooms' => $bedrooms,
-        'sink' => $hasSink,
         'bathroom' => $bathrooms,
+        'sink' => $hasSink,
         'laundry' => $hasLaundry,
         'status' => $status,
         'description' => $notes
@@ -409,7 +409,7 @@ if ($method === 'PUT' || $method === 'PATCH') {
 
         $bathrooms = array_key_exists('bathrooms', $data)
             ? validNumber($data['bathrooms'])
-            : (int)$unit['has_bathroom'];
+            : (int)$unit['number_of_bathroom'];
 
         $hasSink = array_key_exists('hasSink', $data)
             ? yesNoValue($data['hasSink'])
@@ -427,8 +427,8 @@ if ($method === 'PUT' || $method === 'PATCH') {
                 unit_number = :number,
                 number_of_stories = :stories,
                 number_of_rooms = :rooms,
+                number_of_bathroom = :bathroom,
                 has_sink = :sink,
-                has_bathroom = :bathroom,
                 has_laundry_area = :laundry,
                 description = :description
             WHERE unit_id = :id
@@ -438,8 +438,8 @@ if ($method === 'PUT' || $method === 'PATCH') {
             'number' => $number,
             'stories' => $floors,
             'rooms' => $bedrooms,
-            'sink' => $hasSink,
             'bathroom' => $bathrooms,
+            'sink' => $hasSink,
             'laundry' => $hasLaundry,
             'description' => $notes,
             'id' => $id
