@@ -396,141 +396,31 @@ function renderGate() {
     );
   }
 
-  async function markPaidFlow(unitId, done) {
-    const unit = await Api.getUnit(unitId);
-    if (!unit) return;
-    confirmDialog({
-      title: 'Mark as Paid',
-      message:
-        'Mark <strong>' + esc(unitLabel(unit)) + '</strong> as paid for <strong>' +
-        fmtDate(unit.dueDate) + '</strong> (' + money(unit.rent) + ')?' +
-        '<br>The next due date will be <strong>' + fmtDate(Api.nextDueAfter(unit)) + '</strong>.',
-      confirmText: 'Mark as Paid',
-      onConfirm: async function () {
-        try {
-          await Api.markPaid(unitId);
-          toast(unitLabel(unit) + ' marked as paid.');
-          if (done) await done();
-        } catch (error) {
-          toast(error.message, 'error');
-        }
-      }
-    });
-  }
+ async function markPaidFlow(tenantId, done) {
+  const tenant = await Api.getTenant(tenantId);
+  if (!tenant) return;
 
-  function openLightbox(urls, start) {
-    let index = start || 0;
-    let scale = 1;
+  const dueDate = tenant.dueDate || tenant.due_date || tenant.moveInDate;
+  const rent = tenant.monthlyRent ?? tenant.rent ?? 0;
 
-    const el = document.createElement('div');
-    el.className = 'lightbox';
-    el.innerHTML =
-      '<div class="lightbox-bar">' +
-      '<button type="button" class="btn btn-light btn-sm" data-lb="out" aria-label="Zoom out">&minus;</button>' +
-      '<button type="button" class="btn btn-light btn-sm" data-lb="reset">Reset</button>' +
-      '<button type="button" class="btn btn-light btn-sm" data-lb="in" aria-label="Zoom in">+</button>' +
-      '<button type="button" class="btn btn-light btn-sm" data-lb="close" aria-label="Close">&times;</button></div>' +
-      (urls.length > 1
-        ? '<button type="button" class="lightbox-nav lightbox-prev" data-lb="prev" aria-label="Previous photo">&lsaquo;</button>' +
-          '<button type="button" class="lightbox-nav lightbox-next" data-lb="next" aria-label="Next photo">&rsaquo;</button>'
-        : '') +
-      '<div class="lightbox-stage"><img alt="Unit photo"></div>';
-
-    const stage = el.querySelector('.lightbox-stage');
-    const img = el.querySelector('img');
-
-    function apply() {
-      img.src = urls[index];
-      img.style.width = scale === 1 ? 'auto' : (scale * 100) + '%';
-      img.style.maxWidth = scale === 1 ? '100%' : 'none';
-      img.style.maxHeight = scale === 1 ? 'calc(100vh - 72px)' : 'none';
-      img.style.cursor = scale === 1 ? 'zoom-in' : 'grab';
-      if (scale === 1) {
-        stage.scrollLeft = 0;
-        stage.scrollTop = 0;
+  confirmDialog({
+    title: 'Mark as Paid',
+    message:
+      'Mark <strong>' + esc(tenant.name) + '</strong> as paid for <strong>' +
+      fmtDate(dueDate) + '</strong> (' + money(rent) + ')?' +
+      '<br>The next due date will be calculated using the tenant\'s due day.',
+    confirmText: 'Mark as Paid',
+    onConfirm: async function () {
+      try {
+        await Api.markPaid(tenantId);
+        toast(esc(tenant.name) + ' marked as paid.');
+        if (done) await done();
+      } catch (error) {
+        toast(error.message, 'error');
       }
     }
-
-    function setScale(next) {
-      scale = Math.max(1, Math.min(5, next));
-      apply();
-    }
-
-    function go(step) {
-      index = (index + step + urls.length) % urls.length;
-      scale = 1;
-      apply();
-    }
-
-    function close() {
-      document.removeEventListener('keydown', onKey, true);
-      el.remove();
-    }
-
-    function onKey(e) {
-      if (e.key === 'Escape') { e.stopPropagation(); close(); }
-      else if (e.key === 'ArrowLeft' && urls.length > 1) go(-1);
-      else if (e.key === 'ArrowRight' && urls.length > 1) go(1);
-      else if (e.key === '+' || e.key === '=') setScale(scale + 0.5);
-      else if (e.key === '-') setScale(scale - 0.5);
-    }
-
-    el.addEventListener('click', function (e) {
-      const btn = e.target.closest('[data-lb]');
-      if (btn) {
-        const a = btn.dataset.lb;
-        if (a === 'close') close();
-        else if (a === 'in') setScale(scale + 0.5);
-        else if (a === 'out') setScale(scale - 0.5);
-        else if (a === 'reset') setScale(1);
-        else if (a === 'prev') go(-1);
-        else if (a === 'next') go(1);
-        return;
-      }
-      if (e.target === stage) close();
-    });
-
-    img.addEventListener('dblclick', function () {
-      setScale(scale === 1 ? 2.5 : 1);
-    });
-
-    el.addEventListener('wheel', function (e) {
-      e.preventDefault();
-      setScale(scale + (e.deltaY < 0 ? 0.25 : -0.25));
-    }, { passive: false });
-
-    // Drag to pan when zoomed in.
-    let drag = null;
-    stage.addEventListener('mousedown', function (e) {
-      if (scale === 1) return;
-      drag = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
-      e.preventDefault();
-    });
-    window.addEventListener('mousemove', function (e) {
-      if (!drag || !el.isConnected) return;
-      stage.scrollLeft = drag.left - (e.clientX - drag.x);
-      stage.scrollTop = drag.top - (e.clientY - drag.y);
-    });
-    window.addEventListener('mouseup', function () { drag = null; });
-
-    document.addEventListener('keydown', onKey, true);
-    document.body.appendChild(el);
-    apply();
-  }
-
-  function tenantHistoryTable(rows) {
-    return (
-      '<div class="table-wrap"><table><thead><tr><th>Tenant</th><th>Contact</th><th>Move-in</th><th>Move-out</th><th>Status</th></tr></thead><tbody>' +
-      rows.map(function (t) {
-        return '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.mobile || '-') + '</td><td>' +
-          fmtDate(t.moveInDate) + '</td><td>' +
-          (t.moveOutDate ? fmtDate(t.moveOutDate) : '<span class="muted">Current</span>') +
-          '</td><td>' + badge(t.status) + '</td></tr>';
-      }).join('') +
-      '</tbody></table></div>'
-    );
-  }
-
+  });
+}
   async function openShareModal(unitId) {
     const unit = await Api.getUnit(unitId);
     if (!unit) return;
@@ -932,667 +822,532 @@ function renderGate() {
     render();
   }
 
-  async function openUnitForm(unitId, done) {
-    const MAX_PHOTOS = 8;
-    const editing = unitId ? await Api.getUnit(unitId) : null;
-    const existing = editing ? await Api.getUnitPhotos(unitId).catch(function () { return []; }) : [];
-    const pending = [];
-    const removeIds = new Set();
-
-    const body = openModal({
-      title: editing ? 'Edit Unit' : 'Add Unit',
-      body:
-        '<form class="form" id="unit-form">' +
-        '<div class="form-grid">' +
-        '<label class="field"><span>Unit Number (1-99)</span><input name="number" required maxlength="2" inputmode="numeric" pattern="[0-9]{1,2}" title="Enter a number from 1 to 99"></label>' +
-        '<label class="field"><span>Floors</span><input name="floors" type="number" min="0" step="1"></label>' +
-        '<label class="field"><span>Bedrooms</span><input name="bedrooms" type="number" min="0" step="1"></label>' +
-        '<label class="field"><span>Bathrooms</span><input name="bathrooms" type="number" min="0" step="1"></label>' +
-        (!editing
-          ? '<label class="field"><span>Monthly Rent (P)</span><input name="rent" type="number" min="0" step="any" required></label>' +
-            '<label class="field"><span>Due Day of the Month</span><input name="dueDay" type="number" min="1" max="31" step="1" required></label>' +
-            '<label class="field"><span>Occupancy</span><select name="occupancy"><option value="vacant">Vacant</option><option value="occupied">Occupied</option></select></label>'
-          : '') +
-        '</div>' +
-        '<div class="field"><span>Photos</span>' +
-        '<div class="photo-grid" id="photo-grid"></div>' +
-        '<div class="photo-actions"><button type="button" class="btn btn-ghost btn-sm" id="photo-upload">Upload Photo</button>' +
-        '<input type="file" id="photo-input" accept="image/*" multiple hidden></div>' +
-        '<small>Up to ' + MAX_PHOTOS + ' photos. They are resized automatically.</small></div>' +
-        '<label class="field"><span>Additional Details</span><textarea name="notes" rows="3" maxlength="300" placeholder="Other details about this unit"></textarea></label>' +
-        '<p class="form-error" role="alert" hidden></p>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">' +
-        (editing ? 'Save Changes' : 'Add Unit') + '</button></div>' +
-        '</form>'
-    });
-
-    const form = body.querySelector('#unit-form');
-    const grid = body.querySelector('#photo-grid');
-    const uploadBtn = body.querySelector('#photo-upload');
-    const fileInput = body.querySelector('#photo-input');
-
-    if (editing) {
-      form.elements.number.value = editing.number;
-      form.elements.floors.value = editing.floors === null ? '' : editing.floors;
-      form.elements.bedrooms.value = editing.bedrooms === null ? '' : editing.bedrooms;
-      form.elements.bathrooms.value = editing.bathrooms === null ? '' : editing.bathrooms;
-      form.elements.notes.value = editing.notes || '';
-    }
-
-    function photoCount() {
-      return existing.filter(function (p) { return !removeIds.has(p.id); }).length + pending.length;
-    }
-
-    function renderPhotos() {
-      const items = [];
-      existing.forEach(function (p) {
-        if (!removeIds.has(p.id)) items.push({ kind: 'old', key: p.id, src: Api.photoUrl(p.token) });
-      });
-      pending.forEach(function (p, i) {
-        items.push({ kind: 'new', key: i, src: p.dataUrl });
-      });
-
-      grid.innerHTML = items.length
-        ? items.map(function (it) {
-            return '<figure class="photo-item"><img src="' + esc(it.src) + '" alt="Unit photo">' +
-              '<button type="button" class="btn btn-sm btn-danger-soft" data-kind="' + it.kind +
-              '" data-key="' + it.key + '">Delete Photo</button></figure>';
-          }).join('')
-        : '<p class="muted">No photos yet.</p>';
-
-      uploadBtn.disabled = items.length >= MAX_PHOTOS;
-    }
-
-    uploadBtn.addEventListener('click', function () { fileInput.click(); });
-
-    fileInput.addEventListener('change', async function () {
-      const files = Array.from(fileInput.files);
-      fileInput.value = '';
-
-      for (const file of files) {
-        if (photoCount() >= MAX_PHOTOS) {
-          showFormError(form, 'You can add up to ' + MAX_PHOTOS + ' photos.');
-          break;
-        }
-        try {
-          pending.push({ dataUrl: await Api.prepareImage(file) });
-        } catch (error) {
-          showFormError(form, error.message);
-        }
-      }
-      renderPhotos();
-    });
-
-    grid.addEventListener('click', function (e) {
-      const btn = e.target.closest('button[data-kind]');
-      if (!btn) return;
-      if (btn.dataset.kind === 'old') removeIds.add(Number(btn.dataset.key));
-      else pending.splice(Number(btn.dataset.key), 1);
-      renderPhotos();
-    });
-
-    renderPhotos();
-
-    bindForm(form, async function () {
-      const data = Object.fromEntries(new FormData(form).entries());
-      let id = unitId;
-
-      try {
-        if (editing) {
-          await Api.updateUnit(unitId, data);
-        } else {
-          const created = await Api.addUnit(data);
-          id = created.id;
-        }
-      } catch (error) {
-        showFormError(form, error.message);
-        return;
-      }
-
-      try {
-        if (removeIds.size) await Api.deleteUnitPhotos(Array.from(removeIds));
-        for (const p of pending) await Api.uploadUnitPhoto(id, p.dataUrl);
-        toast(editing ? 'Unit updated.' : 'Unit added.');
-      } catch (error) {
-        toast('Unit saved, but a photo failed: ' + error.message, 'error');
-      }
-
-      closeModal();
-      if (done) await done();
-    });
-  }
-
-  async function confirmDeleteUnits(ids, done) {
-    let label = ids.length + ' units';
-    if (ids.length === 1) {
-      const unit = await Api.getUnit(ids[0]);
-      if (unit) label = unitLabel(unit);
-    }
-
-    confirmDialog({
-      title: 'Delete Unit' + (ids.length > 1 ? 's' : ''),
-      message: 'Delete <strong>' + esc(label) + '</strong>? This cannot be undone.',
-      confirmText: 'Delete',
-      danger: true,
-      onConfirm: async function () {
-        try {
-          await Api.deleteUnits(ids);
-          toast(ids.length > 1 ? 'Units deleted.' : 'Unit deleted.');
-          if (done) await done();
-        } catch (error) {
-          toast(error.message, 'error');
-        }
-      }
-    });
-  }
-
-  function initUnits() {
-    const state = { search: '', filter: 'all', selected: new Set() };
-    const list = document.getElementById('units-list');
-    const bulkBtn = document.getElementById('bulk-delete');
-
-    function updateBulk() {
-      const count = state.selected.size;
-      bulkBtn.disabled = count === 0;
-      bulkBtn.textContent = count ? 'Delete Selected (' + count + ')' : 'Delete Selected';
-      const selectAll = document.getElementById('select-all');
-      if (selectAll) {
-        const boxes = list.querySelectorAll('.row-check:not(:disabled)');
-        selectAll.checked = boxes.length > 0 && Array.prototype.every.call(boxes, function (b) { return b.checked; });
-        selectAll.disabled = boxes.length === 0;
-      }
-    }
-
-    async function render() {
-      const all = await Api.getUnits();
-      const term = state.search.trim().toLowerCase();
-      const vacantIds = all.filter(function (u) { return u.occupancy === 'vacant'; }).map(function (u) { return u.id; });
-      state.selected = new Set(Array.from(state.selected).filter(function (id) { return vacantIds.indexOf(id) !== -1; }));
-
-      const rows = all.filter(function (u) {
-        const matchText = !term ||
-          String(u.number).toLowerCase().indexOf(term) !== -1 ||
-          (u.tenants && u.tenants.some(function (t) { return t.name.toLowerCase().indexOf(term) !== -1; }));
-        const f = state.filter;
-        let matchFilter = true;
-        if (f === 'occupied' || f === 'vacant') matchFilter = u.occupancy === f;
-        else if (f !== 'all') matchFilter = String(u.paymentStatus || '').toLowerCase() === f;
-        return matchText && matchFilter;
-      });
-
-      let table = '';
-      if (rows.length) {
-        table =
-          '<div class="table-wrap"><table><thead><tr>' +
-          '<th><input type="checkbox" id="select-all" aria-label="Select all vacant units"></th>' +
-          '<th>Unit</th><th>Occupancy</th><th>Tenants</th><th class="num">Rent</th><th>Next Due</th><th>Payment</th><th></th></tr></thead><tbody>' +
-          rows.map(function (u) {
-            const vacant = u.occupancy === 'vacant';
-            let payAction = '';
-
-            if (!vacant) {
-              payAction = u.paymentStatus === 'Paid'
-                ? '<button type="button" class="btn btn-sm btn-soft" disabled>Paid</button>'
-                : '<button type="button" class="btn btn-sm btn-primary" data-action="pay">Mark as Paid</button>';
-            }
-            return '<tr data-id="' + esc(u.id) + '">' +
-              '<td><input type="checkbox" class="row-check" aria-label="Select ' + esc(unitLabel(u)) + '"' +
-              (vacant ? '' : ' disabled title="Only vacant units can be deleted"') +
-              (state.selected.has(u.id) ? ' checked' : '') + '></td>' +
-              '<td><button type="button" class="link-btn" data-action="view">' + esc(unitLabel(u)) + '</button></td>' +
-              '<td><select class="pill-select ' + esc(u.occupancy) + '" data-action="occupancy" aria-label="Occupancy of ' + esc(unitLabel(u)) + '">' +
-              '<option value="occupied"' + (vacant ? '' : ' selected') + '>Occupied</option>' +
-              '<option value="vacant"' + (vacant ? ' selected' : '') + '>Vacant</option></select></td>' +
-              '<td>' + tenantNames(u) + '</td>' +
-              '<td class="num">' + money(u.rent) + '</td>' +
-              '<td>' + fmtDate(u.dueDate) + '</td>' +
-              '<td>' + badge(u.paymentStatus) + (Number(u.balance) > 0 ? '<span class="cell-note">' + money(u.balance) + ' unpaid</span>' : '') + '</td>' +
-              '<td class="actions">' + payAction +
-              '<button type="button" class="btn btn-sm btn-ghost" data-action="edit">Edit</button>' +
-              '<button type="button" class="btn btn-sm btn-danger-soft" data-action="delete"' + (vacant ? '' : ' disabled title="Only vacant units can be deleted"') + '>Delete</button>' +
-              '</td></tr>';
-          }).join('') +
-          '</tbody></table></div>';
-      } else {
-        table = all.length
-          ? emptyState('No matching units', 'Try a different search or filter.')
-          : emptyState('No units yet', 'Add your first unit to get started.');
-      }
-
-      list.innerHTML = table;
-      updateBulk();
-    }
-
-    async function changeOccupancy(select) {
-      const id = select.closest('tr').dataset.id;
-      const unit = await Api.getUnit(id);
-      if (!unit) return;
-      const target = select.value;
-
-      if (target === 'vacant' && unit.tenants && unit.tenants.length) {
-        confirmDialog({
-          title: 'Set as Vacant',
-          message: 'Setting <strong>' + esc(unitLabel(unit)) + '</strong> as vacant will remove its ' +
-            unit.tenants.length + ' assigned tenant' + (unit.tenants.length > 1 ? 's' : '') +
-            ' and clear its due date. Continue?',
-          confirmText: 'Set Vacant',
-          danger: true,
-          onConfirm: async function () {
-            try {
-              await Api.setOccupancy(id, 'vacant');
-              toast(unitLabel(unit) + ' is now vacant.');
-            } catch (error) {
-              toast(error.message, 'error');
-            }
-            await render();
-          },
-          onCancel: function () {
-            render();
-          }
-        });
-        return;
-      }
-
-      try {
-        await Api.setOccupancy(id, target);
-        toast(unitLabel(unit) + ' is now ' + target + '.');
-      } catch (error) {
-        toast(error.message, 'error');
-      }
-      await render();
-    }
-
-    list.addEventListener('click', function (e) {
-      const btn = e.target.closest('button[data-action]');
-      if (!btn || btn.disabled) return;
-      const row = btn.closest('tr');
-      const id = row ? row.dataset.id : null;
-      switch (btn.dataset.action) {
-        case 'add': openUnitForm(null, render); break;
-        case 'view': openUnitDetails(id, render); break;
-        case 'pay': markPaidFlow(id, render); break;
-        case 'link': openLinkModal(id); break;
-        case 'edit': openUnitForm(id, render); break;
-        case 'delete': confirmDeleteUnits([id], render); break;
-      }
-    });
-
-    list.addEventListener('change', function (e) {
-      const target = e.target;
-      if (target.classList.contains('row-check')) {
-        const id = target.closest('tr').dataset.id;
-        if (target.checked) state.selected.add(id);
-        else state.selected.delete(id);
-        updateBulk();
-      } else if (target.id === 'select-all') {
-        list.querySelectorAll('.row-check:not(:disabled)').forEach(function (box) {
-          box.checked = target.checked;
-          const id = box.closest('tr').dataset.id;
-          if (target.checked) state.selected.add(id);
-          else state.selected.delete(id);
-        });
-        updateBulk();
-      } else if (target.dataset.action === 'occupancy') {
-        changeOccupancy(target);
-      }
-    });
-
-    document.getElementById('unit-search').addEventListener('input', function (e) {
-      state.search = e.target.value;
-      render();
-    });
-
-    document.getElementById('unit-filter').addEventListener('change', function (e) {
-      state.filter = e.target.value;
-      render();
-    });
-
-    document.getElementById('add-unit').addEventListener('click', function () {
-      openUnitForm(null, render);
-    });
-
-    bulkBtn.addEventListener('click', function () {
-      confirmDeleteUnits(Array.from(state.selected), render);
-    });
-
-    render();
-  }
-
-  async function openTenantForm(tenantId, done) {
-    const [editing, units] = await Promise.all([
-      tenantId ? Api.getTenant(tenantId) : Promise.resolve(null),
-      Api.getUnits()
-    ]);
-
-    if (!units.length) {
-      openModal({
-        title: 'Add Tenant',
-        body:
-          '<p class="modal-text">Add a unit first before assigning tenants.</p>' +
-          '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Close</button><a class="btn btn-primary" href="units.html">Go to Units</a></div>'
-      });
-      return;
-    }
-
-    const body = openModal({
-      title: editing ? 'Edit Tenant' : 'Add Tenant',
-      body:
-        '<form class="form" id="tenant-form">' +
-        '<label class="field"><span>Full Name</span><input name="name" required maxlength="80"></label>' +
-        '<div class="form-grid">' +
-        '<label class="field"><span>Mobile Number</span><input name="mobile" type="tel" required maxlength="20"></label>' +
-        '<label class="field"><span>Email</span><input name="email" type="email" required maxlength="80"></label>' +
-        '</div>' +
-        '<label class="field"><span>Assigned Unit</span><select name="unitId" required>' +
-        '<option value="">Select a unit</option>' +
-        units.map(function (u) {
-          return '<option value="' + esc(u.id) + '">' + esc(unitLabel(u)) + ' (' + (u.occupancy === 'occupied' ? 'Occupied' : 'Vacant') + ')</option>';
-        }).join('') +
-        '</select><small>Assigning a tenant to a vacant unit marks it as occupied.</small></label>' +
-        '<p class="form-error" role="alert" hidden></p>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">' +
-        (editing ? 'Save Changes' : 'Add Tenant') + '</button></div>' +
-        '</form>'
-    });
-
-    const form = body.querySelector('#tenant-form');
-    if (editing) {
-      form.elements.name.value = editing.name;
-      form.elements.mobile.value = editing.mobile;
-      form.elements.email.value = editing.email;
-      form.elements.unitId.value = editing.unitId;
-    }
-
-    bindForm(form, async function () {
-      const data = Object.fromEntries(new FormData(form).entries());
-      try {
-        if (editing) {
-          await Api.updateTenant(tenantId, data);
-          toast('Tenant updated.');
-        } else {
-          await Api.addTenant(data);
-          toast('Tenant added.');
-        }
-        closeModal();
-        if (done) await done();
-      } catch (error) {
-        showFormError(form, error.message);
-      }
-    });
-  }
-
-
-  async function confirmDeleteUnits(ids, done) {
-    let label = ids.length + ' units';
-    if (ids.length === 1) {
-      const unit = await Api.getUnit(ids[0]);
-      if (unit) label = unitLabel(unit);
-    }
-
-    confirmDialog({
-      title: 'Delete Unit' + (ids.length > 1 ? 's' : ''),
-      message: 'Delete <strong>' + esc(label) + '</strong>? This cannot be undone.',
-      confirmText: 'Delete',
-      danger: true,
-      onConfirm: async function () {
-        try {
-          await Api.deleteUnits(ids);
-          toast(ids.length > 1 ? 'Units deleted.' : 'Unit deleted.');
-          if (done) await done();
-        } catch (error) {
-          toast(error.message, 'error');
-        }
-      }
-    });
-  }
-
-  function initUnits() {
-    const state = { search: '', filter: 'all', selected: new Set() };
-    const list = document.getElementById('units-list');
-    const bulkBtn = document.getElementById('bulk-delete');
-
-    function updateBulk() {
-      const count = state.selected.size;
-      bulkBtn.disabled = count === 0;
-      bulkBtn.textContent = count ? 'Delete Selected (' + count + ')' : 'Delete Selected';
-      const selectAll = document.getElementById('select-all');
-      if (selectAll) {
-        const boxes = list.querySelectorAll('.row-check:not(:disabled)');
-        selectAll.checked = boxes.length > 0 && Array.prototype.every.call(boxes, function (b) { return b.checked; });
-        selectAll.disabled = boxes.length === 0;
-      }
-    }
-
-    async function render() {
-      const all = await Api.getUnits();
-      const term = state.search.trim().toLowerCase();
-      const vacantIds = all.filter(function (u) { return u.occupancy === 'vacant'; }).map(function (u) { return u.id; });
-      state.selected = new Set(Array.from(state.selected).filter(function (id) { return vacantIds.indexOf(id) !== -1; }));
-
-      const rows = all.filter(function (u) {
-        const matchText = !term ||
-          String(u.number).toLowerCase().indexOf(term) !== -1 ||
-          (u.tenants && u.tenants.some(function (t) { return t.name.toLowerCase().indexOf(term) !== -1; }));
-        const f = state.filter;
-        let matchFilter = true;
-        if (f === 'occupied' || f === 'vacant') matchFilter = u.occupancy === f;
-        else if (f !== 'all') matchFilter = String(u.paymentStatus || '').toLowerCase() === f;
-        return matchText && matchFilter;
-      });
-
-      let table = '';
-      if (rows.length) {
-        table =
-          '<div class="table-wrap"><table><thead><tr>' +
-          '<th><input type="checkbox" id="select-all" aria-label="Select all vacant units"></th>' +
-          '<th>Unit</th><th>Occupancy</th><th>Tenants</th><th class="num">Rent</th><th>Next Due</th><th>Payment</th><th></th></tr></thead><tbody>' +
-          rows.map(function (u) {
-            const vacant = u.occupancy === 'vacant';
-            let payAction = '';
-
-            if (!vacant) {
-              payAction = u.paymentStatus === 'Paid'
-                ? '<button type="button" class="btn btn-sm btn-soft" disabled>Paid</button>'
-                : '<button type="button" class="btn btn-sm btn-primary" data-action="pay">Mark as Paid</button>';
-            }
-            return '<tr data-id="' + esc(u.id) + '">' +
-              '<td><input type="checkbox" class="row-check" aria-label="Select ' + esc(unitLabel(u)) + '"' +
-              (vacant ? '' : ' disabled title="Only vacant units can be deleted"') +
-              (state.selected.has(u.id) ? ' checked' : '') + '></td>' +
-              '<td><button type="button" class="link-btn" data-action="view">' + esc(unitLabel(u)) + '</button></td>' +
-              '<td><select class="pill-select ' + esc(u.occupancy) + '" data-action="occupancy" aria-label="Occupancy of ' + esc(unitLabel(u)) + '">' +
-              '<option value="occupied"' + (vacant ? '' : ' selected') + '>Occupied</option>' +
-              '<option value="vacant"' + (vacant ? ' selected' : '') + '>Vacant</option></select></td>' +
-              '<td>' + tenantNames(u) + '</td>' +
-              '<td class="num">' + money(u.rent) + '</td>' +
-              '<td>' + fmtDate(u.dueDate) + '</td>' +
-              '<td>' + badge(u.paymentStatus) + (Number(u.balance) > 0 ? '<span class="cell-note">' + money(u.balance) + ' unpaid</span>' : '') + '</td>' +
-              '<td class="actions">' + payAction +
-              '<button type="button" class="btn btn-sm btn-ghost" data-action="edit">Edit</button>' +
-              '<button type="button" class="btn btn-sm btn-danger-soft" data-action="delete"' + (vacant ? '' : ' disabled title="Only vacant units can be deleted"') + '>Delete</button>' +
-              '</td></tr>';
-          }).join('') +
-          '</tbody></table></div>';
-      } else {
-        table = all.length
-          ? emptyState('No matching units', 'Try a different search or filter.')
-          : emptyState('No units yet', 'Add your first unit to get started.');
-      }
-
-      list.innerHTML = table;
-      updateBulk();
-    }
-
-    async function changeOccupancy(select) {
-      const id = select.closest('tr').dataset.id;
-      const unit = await Api.getUnit(id);
-      if (!unit) return;
-      const target = select.value;
-
-      if (target === 'vacant' && unit.tenants && unit.tenants.length) {
-        confirmDialog({
-          title: 'Set as Vacant',
-          message: 'Setting <strong>' + esc(unitLabel(unit)) + '</strong> as vacant will remove its ' +
-            unit.tenants.length + ' assigned tenant' + (unit.tenants.length > 1 ? 's' : '') +
-            ' and clear its due date. Continue?',
-          confirmText: 'Set Vacant',
-          danger: true,
-          onConfirm: async function () {
-            try {
-              await Api.setOccupancy(id, 'vacant');
-              toast(unitLabel(unit) + ' is now vacant.');
-            } catch (error) {
-              toast(error.message, 'error');
-            }
-            await render();
-          },
-          onCancel: function () {
-            render();
-          }
-        });
-        return;
-      }
-
-      try {
-        await Api.setOccupancy(id, target);
-        toast(unitLabel(unit) + ' is now ' + target + '.');
-      } catch (error) {
-        toast(error.message, 'error');
-      }
-      await render();
-    }
-
-    list.addEventListener('click', function (e) {
-      const btn = e.target.closest('button[data-action]');
-      if (!btn || btn.disabled) return;
-      const row = btn.closest('tr');
-      const id = row ? row.dataset.id : null;
-      switch (btn.dataset.action) {
-        case 'add': openUnitForm(null, render); break;
-        case 'view': openUnitDetails(id, render); break;
-        case 'pay': markPaidFlow(id, render); break;
-        case 'link': openLinkModal(id); break;
-        case 'edit': openUnitForm(id, render); break;
-        case 'delete': confirmDeleteUnits([id], render); break;
-      }
-    });
-
-    list.addEventListener('change', function (e) {
-      const target = e.target;
-      if (target.classList.contains('row-check')) {
-        const id = target.closest('tr').dataset.id;
-        if (target.checked) state.selected.add(id);
-        else state.selected.delete(id);
-        updateBulk();
-      } else if (target.id === 'select-all') {
-        list.querySelectorAll('.row-check:not(:disabled)').forEach(function (box) {
-          box.checked = target.checked;
-          const id = box.closest('tr').dataset.id;
-          if (target.checked) state.selected.add(id);
-          else state.selected.delete(id);
-        });
-        updateBulk();
-      } else if (target.dataset.action === 'occupancy') {
-        changeOccupancy(target);
-      }
-    });
-
-    document.getElementById('unit-search').addEventListener('input', function (e) {
-      state.search = e.target.value;
-      render();
-    });
-
-    document.getElementById('unit-filter').addEventListener('change', function (e) {
-      state.filter = e.target.value;
-      render();
-    });
-
-    document.getElementById('add-unit').addEventListener('click', function () {
-      openUnitForm(null, render);
-    });
-
-    bulkBtn.addEventListener('click', function () {
-      confirmDeleteUnits(Array.from(state.selected), render);
-    });
-
-    render();
-  }
-
   
-async function openTenantForm(tenantId, done) {
-  const [editing, units] = await Promise.all([
-    tenantId ? Api.getTenant(tenantId) : Promise.resolve(null),
-    Api.getUnits()
-  ]);
+async function openUnitForm(unitId, done) {
+  const MAX_PHOTOS = 8;
+  const editing = unitId ? await Api.getUnit(unitId) : null;
+  const existing = editing
+    ? await Api.getUnitPhotos(unitId).catch(function () { return []; })
+    : [];
 
-  if (!units.length) {
-    openModal({
-      title: 'Add Tenant',
-      body:
-        '<p class="modal-text">Add a unit first before assigning tenants.</p>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Close</button><a class="btn btn-primary" href="units.html">Go to Units</a></div>'
-    });
-    return;
-  }
+  const pending = [];
+  const removeIds = new Set();
 
   const body = openModal({
-    title: editing ? 'Edit Tenant' : 'Add Tenant',
+    title: editing ? 'Edit Unit' : 'Add Unit',
     body:
-      '<form class="form" id="tenant-form">' +
-      '<label class="field"><span>Full Name</span><input name="name" required maxlength="80"></label>' +
+      '<form class="form" id="unit-form">' +
+
       '<div class="form-grid">' +
-      '<label class="field"><span>Mobile Number</span><input name="mobile" type="tel" required maxlength="20"></label>' +
-      '<label class="field"><span>Email</span><input name="email" type="email" required maxlength="80"></label>' +
+      '<label class="field"><span>Unit Number (1-99)</span>' +
+      '<input name="number" required maxlength="2" inputmode="numeric" pattern="[0-9]{1,2}" title="Enter a number from 1 to 99"></label>' +
+
+      '<label class="field"><span>Floors</span>' +
+      '<input name="floors" type="number" min="0" step="1"></label>' +
+
+      '<label class="field"><span>Bedrooms</span>' +
+      '<input name="bedrooms" type="number" min="0" step="1"></label>' +
+
+      '<label class="field"><span>Bathrooms</span>' +
+      '<select name="bathrooms">' +
+      '<option value="0">No</option>' +
+      '<option value="1">Yes</option>' +
+      '</select></label>' +
+
+      '<label class="field"><span>Sink</span>' +
+      '<select name="hasSink">' +
+      '<option value="0">No</option>' +
+      '<option value="1">Yes</option>' +
+      '</select></label>' +
+
+      '<label class="field"><span>Laundry Area</span>' +
+      '<select name="hasLaundryArea">' +
+      '<option value="0">No</option>' +
+      '<option value="1">Yes</option>' +
+      '</select></label>' +
+
+      (!editing
+        ? '<label class="field"><span>Occupancy</span>' +
+          '<select name="occupancy">' +
+          '<option value="vacant">Vacant</option>' +
+          '<option value="occupied">Occupied</option>' +
+          '</select></label>'
+        : '') +
       '</div>' +
-      '<label class="field"><span>Assigned Unit</span><select name="unitId" required>' +
-      '<option value="">Select a unit</option>' +
-      units.map(function (u) {
-        return '<option value="' + esc(u.id) + '">' + esc(unitLabel(u)) + ' (' +
-          (u.occupancy === 'occupied' ? 'Occupied' : 'Vacant') + ')</option>';
-      }).join('') +
-      '</select><small>Assigning a tenant to a vacant unit marks it as occupied.</small></label>' +
-      '<div class="form-grid">' +
-      '<label class="field"><span>Monthly Rent (P)</span><input name="rent" type="number" min="0" step="0.01" required></label>' +
-      '<label class="field"><span>Due Day of the Month</span><input name="dueDay" type="number" min="1" max="31" step="1" required></label>' +
+
+      '<div class="field"><span>Photos</span>' +
+      '<div class="photo-grid" id="photo-grid"></div>' +
+      '<div class="photo-actions">' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="photo-upload">Upload Photo</button>' +
+      '<input type="file" id="photo-input" accept="image/*" multiple hidden>' +
       '</div>' +
+      '<small>Up to ' + MAX_PHOTOS + ' photos. They are resized automatically.</small></div>' +
+
+      '<label class="field"><span>Additional Details</span>' +
+      '<textarea name="notes" rows="3" maxlength="300" placeholder="Other details about this unit"></textarea></label>' +
+
       '<p class="form-error" role="alert" hidden></p>' +
-      '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>Cancel</button><button type="submit" class="btn btn-primary">' +
-      (editing ? 'Save Changes' : 'Add Tenant') + '</button></div>' +
+
+      '<div class="modal-actions">' +
+      '<button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>' +
+      '<button type="submit" class="btn btn-primary">' +
+      (editing ? 'Save Changes' : 'Add Unit') +
+      '</button></div>' +
+
       '</form>'
   });
 
-  const form = body.querySelector('#tenant-form');
+  const form = body.querySelector('#unit-form');
+  const grid = body.querySelector('#photo-grid');
+  const uploadBtn = body.querySelector('#photo-upload');
+  const fileInput = body.querySelector('#photo-input');
 
   if (editing) {
-    form.elements.name.value = editing.name || '';
-    form.elements.mobile.value = editing.mobile || '';
-    form.elements.email.value = editing.email || '';
-    form.elements.unitId.value = editing.unitId || '';
-    form.elements.rent.value = editing.rent ?? editing.monthlyRent ?? '';
-    form.elements.dueDay.value = editing.dueDay || 1;
-  } else {
-    form.elements.dueDay.value = 1;
+    form.elements.number.value = editing.number || '';
+    form.elements.floors.value =
+      editing.floors == null ? '' : editing.floors;
+    form.elements.bedrooms.value =
+      editing.bedrooms == null ? '' : editing.bedrooms;
+
+    form.elements.bathrooms.value =
+      editing.bathrooms ? '1' : '0';
+
+    form.elements.hasSink.value =
+      editing.hasSink ? '1' : '0';
+
+    form.elements.hasLaundryArea.value =
+      editing.hasLaundryArea ? '1' : '0';
+
+    form.elements.notes.value = editing.notes || '';
   }
+
+  function photoCount() {
+    return existing.filter(function (p) {
+      return !removeIds.has(p.id);
+    }).length + pending.length;
+  }
+
+  function renderPhotos() {
+    const items = [];
+
+    existing.forEach(function (p) {
+      if (!removeIds.has(p.id)) {
+        items.push({
+          kind: 'old',
+          key: p.id,
+          src: Api.photoUrl(p.token)
+        });
+      }
+    });
+
+    pending.forEach(function (p, i) {
+      items.push({
+        kind: 'new',
+        key: i,
+        src: p.dataUrl
+      });
+    });
+
+    grid.innerHTML = items.length
+      ? items.map(function (it) {
+          return '<figure class="photo-item"><img src="' +
+            esc(it.src) + '" alt="Unit photo">' +
+            '<button type="button" class="btn btn-sm btn-danger-soft" data-kind="' +
+            it.kind + '" data-key="' + it.key +
+            '">Delete Photo</button></figure>';
+        }).join('')
+      : '<p class="muted">No photos yet.</p>';
+
+    uploadBtn.disabled = items.length >= MAX_PHOTOS;
+  }
+
+  uploadBtn.addEventListener('click', function () {
+    fileInput.click();
+  });
+
+  fileInput.addEventListener('change', async function () {
+    const files = Array.from(fileInput.files);
+    fileInput.value = '';
+
+    for (const file of files) {
+      if (photoCount() >= MAX_PHOTOS) {
+        showFormError(form, 'You can add up to ' + MAX_PHOTOS + ' photos.');
+        break;
+      }
+
+      try {
+        pending.push({
+          dataUrl: await Api.prepareImage(file)
+        });
+      } catch (error) {
+        showFormError(form, error.message);
+      }
+    }
+
+    renderPhotos();
+  });
+
+  grid.addEventListener('click', function (e) {
+    const btn = e.target.closest('button[data-kind]');
+    if (!btn) return;
+
+    if (btn.dataset.kind === 'old') {
+      removeIds.add(Number(btn.dataset.key));
+    } else {
+      pending.splice(Number(btn.dataset.key), 1);
+    }
+
+    renderPhotos();
+  });
+
+  renderPhotos();
 
   bindForm(form, async function () {
     const data = Object.fromEntries(new FormData(form).entries());
 
+    data.bathrooms = Number(data.bathrooms);
+    data.hasSink = Number(data.hasSink);
+    data.hasLaundryArea = Number(data.hasLaundryArea);
+
+    let id = unitId;
+
     try {
       if (editing) {
-        await Api.updateTenant(tenantId, data);
-        toast('Tenant updated.');
+        await Api.updateUnit(unitId, data);
       } else {
-        await Api.addTenant(data);
-        toast('Tenant added.');
+        const created = await Api.addUnit(data);
+        id = created.id;
       }
-
-      closeModal();
-      if (done) await done();
     } catch (error) {
       showFormError(form, error.message);
+      return;
     }
+
+    try {
+      if (removeIds.size) {
+        await Api.deleteUnitPhotos(Array.from(removeIds));
+      }
+
+      for (const p of pending) {
+        await Api.uploadUnitPhoto(id, p.dataUrl);
+      }
+
+      toast(editing ? 'Unit updated.' : 'Unit added.');
+    } catch (error) {
+      toast('Unit saved, but a photo failed: ' + error.message, 'error');
+    }
+
+    closeModal();
+    if (done) await done();
   });
 }
+
+  async function confirmDeleteUnits(ids, done) {
+    let label = ids.length + ' units';
+    if (ids.length === 1) {
+      const unit = await Api.getUnit(ids[0]);
+      if (unit) label = unitLabel(unit);
+    }
+
+    confirmDialog({
+      title: 'Delete Unit' + (ids.length > 1 ? 's' : ''),
+      message: 'Delete <strong>' + esc(label) + '</strong>? This cannot be undone.',
+      confirmText: 'Delete',
+      danger: true,
+      onConfirm: async function () {
+        try {
+          await Api.deleteUnits(ids);
+          toast(ids.length > 1 ? 'Units deleted.' : 'Unit deleted.');
+          if (done) await done();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      }
+    });
+  }
+
+  
+function initUnits() {
+  const state = { search: '', filter: 'all', selected: new Set() };
+  const list = document.getElementById('units-list');
+  const bulkBtn = document.getElementById('bulk-delete');
+
+  function updateBulk() {
+    const count = state.selected.size;
+    bulkBtn.disabled = count === 0;
+    bulkBtn.textContent = count
+      ? 'Delete Selected (' + count + ')'
+      : 'Delete Selected';
+
+    const selectAll = document.getElementById('select-all');
+
+    if (selectAll) {
+      const boxes = list.querySelectorAll('.row-check:not(:disabled)');
+      selectAll.checked =
+        boxes.length > 0 &&
+        Array.prototype.every.call(boxes, function (b) {
+          return b.checked;
+        });
+      selectAll.disabled = boxes.length === 0;
+    }
+  }
+
+  async function render() {
+    const all = await Api.getUnits();
+    const term = state.search.trim().toLowerCase();
+
+    const vacantIds = all
+      .filter(function (u) {
+        return u.occupancy === 'vacant';
+      })
+      .map(function (u) {
+        return String(u.id);
+      });
+
+    state.selected = new Set(
+      Array.from(state.selected).filter(function (id) {
+        return vacantIds.indexOf(String(id)) !== -1;
+      })
+    );
+
+    const rows = all.filter(function (u) {
+      const matchText =
+        !term ||
+        String(u.number).toLowerCase().indexOf(term) !== -1 ||
+        (u.tenants &&
+          u.tenants.some(function (t) {
+            return String(t.name || '').toLowerCase().indexOf(term) !== -1;
+          }));
+
+      const f = state.filter;
+      const matchFilter =
+        f === 'all' ||
+        f === 'occupied' ||
+        f === 'vacant'
+          ? (f === 'all' || u.occupancy === f)
+          : true;
+
+      return matchText && matchFilter;
+    });
+
+    let table = '';
+
+    if (rows.length) {
+      table =
+        '<div class="table-wrap"><table><thead><tr>' +
+        '<th><input type="checkbox" id="select-all" aria-label="Select all vacant units"></th>' +
+        '<th>Unit</th>' +
+        '<th>Occupancy</th>' +
+        '<th>Tenants</th>' +
+        '<th></th>' +
+        '</tr></thead><tbody>' +
+
+        rows.map(function (u) {
+          const vacant = u.occupancy === 'vacant';
+
+          return (
+            '<tr data-id="' + esc(u.id) + '">' +
+
+            '<td><input type="checkbox" class="row-check" aria-label="Select ' +
+            esc(unitLabel(u)) + '"' +
+            (vacant
+              ? ''
+              : ' disabled title="Only vacant units can be deleted"') +
+            (state.selected.has(String(u.id)) ||
+             state.selected.has(u.id)
+              ? ' checked'
+              : '') +
+            '></td>' +
+
+            '<td><button type="button" class="link-btn" data-action="view">' +
+            esc(unitLabel(u)) +
+            '</button></td>' +
+
+            '<td><select class="pill-select ' + esc(u.occupancy) +
+            '" data-action="occupancy" aria-label="Occupancy of ' +
+            esc(unitLabel(u)) + '">' +
+
+            '<option value="occupied"' +
+            (vacant ? '' : ' selected') +
+            '>Occupied</option>' +
+
+            '<option value="vacant"' +
+            (vacant ? ' selected' : '') +
+            '>Vacant</option>' +
+
+            '</select></td>' +
+
+            '<td>' + tenantNames(u) + '</td>' +
+
+            '<td class="actions">' +
+            '<button type="button" class="btn btn-sm btn-ghost" data-action="edit">Edit</button>' +
+            '<button type="button" class="btn btn-sm btn-danger-soft" data-action="delete"' +
+            (vacant
+              ? ''
+              : ' disabled title="Only vacant units can be deleted"') +
+            '>Delete</button>' +
+            '</td>' +
+
+            '</tr>'
+          );
+        }).join('') +
+
+        '</tbody></table></div>';
+
+    } else {
+      table = all.length
+        ? emptyState('No matching units', 'Try a different search or filter.')
+        : emptyState('No units yet', 'Add your first unit to get started.');
+    }
+
+    list.innerHTML = table;
+    updateBulk();
+  }
+
+  async function changeOccupancy(select) {
+    const id = select.closest('tr').dataset.id;
+    const unit = await Api.getUnit(id);
+
+    if (!unit) return;
+
+    const target = select.value;
+
+    if (
+      target === 'vacant' &&
+      unit.tenants &&
+      unit.tenants.length
+    ) {
+      confirmDialog({
+        title: 'Set as Vacant',
+        message:
+          'Setting <strong>' + esc(unitLabel(unit)) +
+          '</strong> as vacant will remove its ' +
+          unit.tenants.length +
+          ' assigned tenant' +
+          (unit.tenants.length > 1 ? 's' : '') +
+          '. Continue?',
+        confirmText: 'Set Vacant',
+        danger: true,
+
+        onConfirm: async function () {
+          try {
+            await Api.setOccupancy(id, 'vacant');
+            toast(unitLabel(unit) + ' is now vacant.');
+          } catch (error) {
+            toast(error.message, 'error');
+          }
+
+          await render();
+        },
+
+        onCancel: function () {
+          render();
+        }
+      });
+
+      return;
+    }
+
+    try {
+      await Api.setOccupancy(id, target);
+      toast(unitLabel(unit) + ' is now ' + target + '.');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+
+    await render();
+  }
+
+  list.addEventListener('click', function (e) {
+    const btn = e.target.closest('button[data-action]');
+
+    if (!btn || btn.disabled) return;
+
+    const row = btn.closest('tr');
+    const id = row ? row.dataset.id : null;
+
+    switch (btn.dataset.action) {
+      case 'add':
+        openUnitForm(null, render);
+        break;
+
+      case 'view':
+        openUnitDetails(id, render);
+        break;
+
+      case 'link':
+        openLinkModal(id);
+        break;
+
+      case 'edit':
+        openUnitForm(id, render);
+        break;
+
+      case 'delete':
+        confirmDeleteUnits([id], render);
+        break;
+    }
+  });
+
+  list.addEventListener('change', function (e) {
+    const target = e.target;
+
+    if (target.classList.contains('row-check')) {
+      const id = String(target.closest('tr').dataset.id);
+
+      if (target.checked) {
+        state.selected.add(id);
+      } else {
+        state.selected.delete(id);
+      }
+
+      updateBulk();
+
+    } else if (target.id === 'select-all') {
+      list.querySelectorAll('.row-check:not(:disabled)')
+        .forEach(function (box) {
+          box.checked = target.checked;
+
+          const id = String(box.closest('tr').dataset.id);
+
+          if (target.checked) {
+            state.selected.add(id);
+          } else {
+            state.selected.delete(id);
+          }
+        });
+
+      updateBulk();
+
+    } else if (target.dataset.action === 'occupancy') {
+      changeOccupancy(target);
+    }
+  });
+
+  document.getElementById('unit-search')
+    .addEventListener('input', function (e) {
+      state.search = e.target.value;
+      render();
+    });
+
+  document.getElementById('unit-filter')
+    .addEventListener('change', function (e) {
+      state.filter = e.target.value;
+      render();
+    });
+
+  document.getElementById('add-unit')
+    .addEventListener('click', function () {
+      openUnitForm(null, render);
+    });
+
+  bulkBtn.addEventListener('click', function () {
+    confirmDeleteUnits(Array.from(state.selected), render);
+  });
+
+  render();
+}
+
 
   async function openTenantDetails(tenantId, done) {
     const tenant = await Api.getTenant(tenantId);
