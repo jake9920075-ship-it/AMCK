@@ -1,3 +1,4 @@
+
 (function (global) {
   const BASE = (
     (global.AppConfig && global.AppConfig.API_BASE_URL) ||
@@ -180,7 +181,6 @@
     return request('DELETE', 'units', { ids: ids });
   }
 
-  // Get all tenants. Supports both array and object API responses.
   async function getTenants() {
     const response = await request('GET', 'tenants');
 
@@ -229,49 +229,33 @@
     return request('DELETE', 'tenants', { id: id });
   }
 
-  /* Mark a unit's rent as paid for this month */
+  /* Mark a unit's rent as paid and include the tenant profile link in the receipt email. */
   async function markPaid(unitId) {
     if (!unitId) {
       throw new Error('A valid unit ID is required.');
     }
 
+    let profileLink = '';
+
+    try {
+      profileLink = await generateProfileLink(unitId);
+    } catch (error) {
+      console.error('Profile link generation error:', error);
+    }
+
     const paymentResult = await request(
       'POST',
       'payments',
-      { unitId: unitId }
+      {
+        unitId: unitId,
+        profileLink: profileLink
+      }
     );
 
-    // Preserve the existing tenant profile link workflow.
-    
-async function markPaid(unitId) {
-  if (!unitId) {
-    throw new Error('A valid unit ID is required.');
+    paymentResult.profileLink = profileLink || null;
+
+    return paymentResult;
   }
-
-  // Generate the tenant profile link before sending the payment request.
-  let profileLink = '';
-
-  try {
-    profileLink = await generateProfileLink(unitId);
-  } catch (error) {
-    console.error('Profile link generation error:', error);
-  }
-
-  // Send the profile link together with the payment request.
-  const paymentResult = await request(
-    'POST',
-    'payments',
-    {
-      unitId: unitId,
-      profileLink: profileLink
-    }
-  );
-
-  paymentResult.profileLink = profileLink || null;
-
-  return paymentResult;
-}
-
 
   async function getPayments(unitId) {
     return (await request(
