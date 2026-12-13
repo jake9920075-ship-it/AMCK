@@ -1724,128 +1724,102 @@ render();
   }
 
   
-async function openRentForm(unitId, done) {
-  const unit = await Api.getUnit(unitId);
-  if (!unit) return;
+function initPayments() {
+  const state = { search: '', filter: 'all' };
+  const list = document.getElementById('payments-list') ||
+               document.getElementById('payment-list');
 
-  const body = openModal({
-    title: 'Edit Rent · ' + unitLabel(unit),
-    body:
-      '<form class="form" id="rent-form">' +
-      '<div class="form-grid">' +
-      '<label class="field">' +
-      '<span>Rent Amount (P)</span>' +
-      '<input name="rent" type="number" min="0" step="any" required>' +
-      '</label>' +
-      '<label class="field">' +
-      '<span>Due Day of the Month</span>' +
-      '<input name="dueDay" type="number" min="1" max="31" step="1" required>' +
-      '</label>' +
-      '</div>' +
-      '<p class="form-hint">The move-in date will remain unchanged. Only the rent amount and monthly due day can be edited here.</p>' +
-      '<p class="form-error" role="alert" hidden></p>' +
-      '<div class="modal-actions">' +
-      '<button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>' +
-      '<button type="submit" class="btn btn-primary">Save Changes</button>' +
-      '</div>' +
-      '</form>'
-  });
+  if (!list) {
+    console.error('AMCK: payments list element was not found.');
+    return;
+  }
 
-  const form = body.querySelector('#rent-form');
-
-  form.elements.rent.value = unit.rent;
-  form.elements.dueDay.value = unit.dueDay || 1;
-
-  bindForm(form, async function () {
-    try {
-      const rent = Number(form.elements.rent.value);
-      const dueDay = Number(form.elements.dueDay.value);
-
-      if (!Number.isFinite(rent) || rent < 0) {
-        throw new Error('Please enter a valid rent amount.');
-      }
-
-      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
-        throw new Error('Due day must be between 1 and 31.');
-      }
-
-      await Api.updateRent(unitId, {
-        rent: rent,
-        dueDay: dueDay
-      });
-
-      toast('Rent amount and due day updated.');
-      closeModal();
-
-      if (done) await done();
-    } catch (error) {
-      showFormError(form, error.message);
-    }
-  });
-}
-
-
-    async function render() {
-      const term = state.search.trim().toLowerCase();
-      const allUnits = await Api.getUnits();
-      const occupied = allUnits.filter(function (u) { return u.occupancy === 'occupied'; });
-      const rows = occupied.filter(function (u) {
-        const matchText = !term ||
-          String(u.number).toLowerCase().indexOf(term) !== -1 ||
-          (u.tenants && u.tenants.some(function (t) { return t.name.toLowerCase().indexOf(term) !== -1; }));
-        const matchFilter = state.filter === 'all' || String(u.paymentStatus || '').toLowerCase() === state.filter;
-        return matchText && matchFilter;
-      });
-
-      if (!rows.length) {
-        list.innerHTML = occupied.length
-          ? emptyState('No matching units', 'Try a different search or filter.')
-          : emptyState('No occupied units', 'Occupied units appear here so you can manage rent and record payments.');
-        return;
-      }
-
-      list.innerHTML =
-        '<div class="table-wrap"><table><thead><tr><th>Unit</th><th>Tenants</th><th class="num">Rent</th><th>Due Day</th><th>Next Due</th><th class="num">Balance</th><th>Status</th><th></th></tr></thead><tbody>' +
-        rows.map(function (u) {
-          return '<tr data-id="' + esc(u.id) + '">' +
-            '<td><button type="button" class="link-btn" data-action="view">' + esc(unitLabel(u)) + '</button></td>' +
-            '<td>' + tenantNames(u) + '</td>' +
-            '<td class="num">' + money(u.rent) + '</td>' +
-            '<td>' + esc(ordinal(u.dueDay)) + '</td>' +
-            '<td>' + fmtDate(u.dueDate) + '</td>' +
-            '<td class="num">' + money(u.balance) + '</td>' +
-            '<td>' + badge(u.paymentStatus) + '</td>' +
-            '<td class="actions">' +
-            (u.paymentStatus === 'Paid'
-              ? '<button type="button" class="btn btn-sm btn-soft" disabled>Paid</button>'
-              : '<button type="button" class="btn btn-sm btn-primary" data-action="pay">Mark as Paid</button>') +
-            ' <button type="button" class="btn btn-sm btn-ghost" data-action="rent">Edit Rent</button></td></tr>';
-        }).join('') +
-        '</tbody></table></div>';
-    }
-
-    list.addEventListener('click', function (e) {
-      const btn = e.target.closest('button[data-action]');
-      if (!btn || btn.disabled) return;
-      const id = btn.closest('tr').dataset.id;
-      if (btn.dataset.action === 'view') openUnitDetails(id, render);
-      if (btn.dataset.action === 'pay') markPaidFlow(id, render);
-      if (btn.dataset.action === 'rent') openRentForm(id, render);
+  async function render() {
+    const term = state.search.trim().toLowerCase();
+    const allUnits = await Api.getUnits();
+    const occupied = allUnits.filter(function (u) {
+      return u.occupancy === 'occupied';
     });
 
-    document.getElementById('payment-search').addEventListener('input', function (e) {
+    const rows = occupied.filter(function (u) {
+      const matchText = !term ||
+        String(u.number).toLowerCase().indexOf(term) !== -1 ||
+        (u.tenants && u.tenants.some(function (t) {
+          return t.name.toLowerCase().indexOf(term) !== -1;
+        }));
+
+      const matchFilter = state.filter === 'all' ||
+        String(u.paymentStatus || '').toLowerCase() === state.filter;
+
+      return matchText && matchFilter;
+    });
+
+    if (!rows.length) {
+      list.innerHTML = occupied.length
+        ? emptyState('No matching units', 'Try a different search or filter.')
+        : emptyState('No occupied units', 'Occupied units appear here so you can manage rent and record payments.');
+      return;
+    }
+
+    list.innerHTML =
+      '<div class="table-wrap"><table><thead><tr>' +
+      '<th>Unit</th><th>Tenants</th><th class="num">Rent</th>' +
+      '<th>Due Day</th><th>Next Due</th><th class="num">Balance</th>' +
+      '<th>Status</th><th></th></tr></thead><tbody>' +
+
+      rows.map(function (u) {
+        return '<tr data-id="' + esc(u.id) + '">' +
+          '<td><button type="button" class="link-btn" data-action="view">' +
+          esc(unitLabel(u)) + '</button></td>' +
+          '<td>' + tenantNames(u) + '</td>' +
+          '<td class="num">' + money(u.rent) + '</td>' +
+          '<td>' + esc(ordinal(u.dueDay)) + '</td>' +
+          '<td>' + fmtDate(u.dueDate) + '</td>' +
+          '<td class="num">' + money(u.balance) + '</td>' +
+          '<td>' + badge(u.paymentStatus) + '</td>' +
+          '<td class="actions">' +
+          (u.paymentStatus === 'Paid'
+            ? '<button type="button" class="btn btn-sm btn-soft" disabled>Paid</button>'
+            : '<button type="button" class="btn btn-sm btn-primary" data-action="pay">Mark as Paid</button>') +
+          ' <button type="button" class="btn btn-sm btn-ghost" data-action="rent">Edit Rent</button>' +
+          '</td></tr>';
+      }).join('') +
+
+      '</tbody></table></div>';
+  }
+
+  list.addEventListener('click', function (e) {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn || btn.disabled) return;
+
+    const row = btn.closest('tr');
+    if (!row) return;
+
+    const id = row.dataset.id;
+
+    if (btn.dataset.action === 'view') openUnitDetails(id, render);
+    if (btn.dataset.action === 'pay') markPaidFlow(id, render);
+    if (btn.dataset.action === 'rent') openRentForm(id, render);
+  });
+
+  const search = document.getElementById('payment-search');
+  if (search) {
+    search.addEventListener('input', function (e) {
       state.search = e.target.value;
       render();
     });
+  }
 
-    document.getElementById('payment-filter').addEventListener('change', function (e) {
+  const filter = document.getElementById('payment-filter');
+  if (filter) {
+    filter.addEventListener('change', function (e) {
       state.filter = e.target.value;
       render();
     });
-
-    render();
   }
 
+  render();
+}
   function initHistory() {
     const list = document.getElementById('history-list');
     const search = document.getElementById('history-search');
